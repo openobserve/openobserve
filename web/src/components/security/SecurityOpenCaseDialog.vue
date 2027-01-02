@@ -1,7 +1,7 @@
 <!-- Copyright 2026 OpenObserve Inc.
 SPDX-License-Identifier: AGPL-3.0-or-later -->
 
-<!-- Opening a case from an event confirms what the event already says: its title, priority and entities. -->
+<!-- Opening a case confirms what the event or the image already says: its title, priority and entities. -->
 <script setup lang="ts">
 import { computed, watch } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
@@ -34,6 +34,9 @@ const props = defineProps<{
   defaultTitle: string;
   defaultPriority: CasePriority;
   entities: CaseEntityOption[];
+  /** An image keeps its title, because its case is found again by it, and names no entity. */
+  subject?: "event" | "image";
+  defaultNote?: string;
   /** Open cases already on one of the event's entities; the event can join one instead. */
   existing?: CaseRow[];
   /** Resolves true once the server opened the case. */
@@ -51,8 +54,9 @@ const defaults = computed<OpenCaseValues>(() => ({
   title: props.defaultTitle,
   priority: props.defaultPriority,
   entities: props.entities.map(entityKey),
-  note: "",
+  note: props.defaultNote ?? "",
 }));
+const forImage = computed(() => props.subject === "image");
 const priorityOptions = computed(() =>
   CASE_PRIORITIES.map((p) => ({ label: t(`siem.drawer.openCaseDialog.priority${p}`), value: p })),
 );
@@ -104,7 +108,7 @@ async function onSubmit(value: OpenCaseValues) {
   <ODialog
     :open="open"
     size="md"
-    :title="t('siem.drawer.openCaseDialog.title')"
+    :title="t(`siem.drawer.openCaseDialog.${forImage ? 'imageTitle' : 'title'}`)"
     :form-id="FORM_ID"
     :primary-button-label="
       joining ? t('siem.drawer.openCaseDialog.addToExisting') : t('siem.drawer.openCase')
@@ -161,6 +165,8 @@ async function onSubmit(value: OpenCaseValues) {
           name="title"
           :label="t('siem.drawer.openCaseDialog.caseTitle')"
           required
+          :readonly="forImage"
+          :help-text="forImage ? t('siem.drawer.openCaseDialog.imageTitleHint') : undefined"
           data-test="security-open-case-title"
         />
         <OFormSelect
@@ -169,7 +175,7 @@ async function onSubmit(value: OpenCaseValues) {
           :options="priorityOptions"
           data-test="security-open-case-priority"
         />
-        <div class="flex flex-col gap-2">
+        <div v-if="!forImage" class="flex flex-col gap-2">
           <span class="text-text-label text-sm font-medium">{{
             t("siem.drawer.openCaseDialog.entities")
           }}</span>
@@ -203,7 +209,7 @@ async function onSubmit(value: OpenCaseValues) {
         name="note"
         :label="t('siem.drawer.openCaseDialog.note')"
         :placeholder="t('siem.drawer.openCaseDialog.notePlaceholder')"
-        :rows="3"
+        :rows="forImage ? 12 : 3"
         data-test="security-open-case-note"
       />
     </OForm>

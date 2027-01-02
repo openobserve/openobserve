@@ -16,6 +16,7 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import type { Router } from "vue-router";
+import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import alertsService from "@/services/alerts";
 import incidentsService from "@/services/incidents";
@@ -101,6 +102,7 @@ const STOP_LOGGING = {
   alert_name: "AWS_CloudTrail_Logging_Disabled__aws_cloudtrail",
 };
 const CPU = { alert_id: "alert-cpu", alert_name: "High_CPU_on_web-01" };
+const DAILY_CVES = { alert_id: "alert-cves", alert_name: "New_high_or_critical_CVEs" };
 /** A detection the caller's alert list lacks: deleted, or in a folder they can't open. */
 const GONE = { alert_id: "alert-gone", alert_name: "SEC_P2_Disposable_Email_Signup" };
 /** The case that took over from one whose detection was replaced. */
@@ -116,7 +118,9 @@ const caseDetail = (alerts: { alert_id: string; alert_name: string }[] = [STOP_L
 
 const mountView = async (start = "/security/cases") => {
   router = await makeSecurityRouter(start);
-  wrapper = mount(SecurityCases, { global: { provide: { store }, plugins: [store, router] } });
+  wrapper = mount(SecurityCases, {
+    global: { provide: { store }, plugins: [store, router, i18n] },
+  });
   await settle();
   return wrapper;
 };
@@ -1507,6 +1511,29 @@ describe("SecurityCases", () => {
     expect(items.map((i) => i.props("variant"))).toEqual(["destructive", "warning", "destructive"]);
   });
 
+  it("links an attached event's image to that image on the CVEs page", async () => {
+    const image = "registry.acme.io/web:1.2";
+    vi.mocked(incidentsService.getEvents).mockResolvedValue(
+      okResponse({
+        events: [
+          {
+            timestamp: 1,
+            type: "EventAttached",
+            data: { user_id: "a@b.c", stream: "scans", event_at: 1, image },
+          },
+        ],
+      }) as never,
+    );
+    const w = await mountView("/security/cases?case=inc-svc-deploy");
+    w.findComponent({ name: "SecurityRecordDrawer" }).vm.$emit("update:tab", "timeline");
+    await flushPromises();
+    const link = w.find('[data-test="security-cases-drawer-timeline-image"]');
+    expect(link.text()).toBe(image);
+    const url = new URL(String(link.attributes("href")), location.origin);
+    expect(url.pathname).toMatch(/\/security\/vulnerabilities$/);
+    expect(url.searchParams.get("image")).toBe(image);
+  });
+
   it("scopes firing evidence to the case's events, not to an attached firing's own time", async () => {
     vi.mocked(securitySigma.evidence).mockResolvedValue(
       okResponse({ stream: "s", correlation: false, stored: false, groups: [] }) as never,
@@ -1563,6 +1590,26 @@ describe("SecurityCases", () => {
     expect(evidence).toHaveLength(1);
     expect(evidence[0].props("alertId")).toBe("alert-stop-logging");
     expect(w.find('[data-test="security-cases-drawer-evidence-0"]').text()).toContain(ATTACKER_IP);
+  });
+
+  it.each([
+    ["the first note of a case with no detections", [], "opal@acme.io", true],
+    ["the list O2 wrote on the daily vulnerability case", [DAILY_CVES], "system", true],
+    ["no system note on another detection's case", [STOP_LOGGING], "system", false],
+    ["no analyst's note on a detection's case", [STOP_LOGGING], "opal@acme.io", false],
+  ])("shows on Overview %s", async (_what, alerts, user_id, shown) => {
+    vi.mocked(incidentsService.get).mockResolvedValue(okResponse(caseDetail(alerts)) as never);
+    const note = (timestamp: number, comment: string) => ({
+      timestamp,
+      type: "Comment",
+      data: { user_id, comment },
+    });
+    const events = [note(1, "zlib 1.2 → 1.3"), note(2, "later")];
+    vi.mocked(incidentsService.getEvents).mockResolvedValue(okResponse({ events }) as never);
+    const w = await mountView("/security/cases?case=inc-svc-deploy");
+    const box = w.find('[data-test="security-cases-drawer-note"]');
+    expect(box.exists()).toBe(shown);
+    if (shown) expect(box.text()).toMatch(/zlib 1\.2 → 1\.3$/);
   });
 
   it("names an unassigned case in the drawer's assignee picker instead of leaving it blank", async () => {

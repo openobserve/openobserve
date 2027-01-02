@@ -372,6 +372,18 @@ const planRows = computed<{ key: string; label: I18nText; value: I18nText }[]>((
   ];
 });
 
+/** What a scanner's pack leads to later, so nobody meets a detection they did not agree to. */
+const setupRows = computed<{ key: string; label: I18nText; value: I18nText }[]>(() => {
+  const s = plan.value?.sets_up;
+  if (!s) return [];
+  const row = (key: "detection" | "messages", params = {}) => ({
+    key,
+    label: t(`siem.sources.setup.${key}`),
+    value: t(`siem.sources.setup.${key}Text`, params),
+  });
+  return [row("detection", { name: s.detection_title }), row("messages")];
+});
+
 function detachedText(res: DetachResult | undefined): I18nText {
   const skipped = res?.skipped;
   if (!skipped) return t("siem.sources.detached");
@@ -607,6 +619,22 @@ onMounted(reload);
           </dd>
         </template>
       </dl>
+      <section v-if="setupRows.length" class="mt-4" data-test="security-sources-setup">
+        <h3 class="text-text-heading mb-2 text-sm font-semibold">
+          {{ t("siem.sources.setup.title") }}
+        </h3>
+        <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+          <template v-for="r in setupRows" :key="r.key">
+            <dt class="text-text-secondary">{{ r.label }}</dt>
+            <dd
+              class="text-text-heading break-words"
+              :data-test="`security-sources-setup-${r.key}`"
+            >
+              {{ r.value }}
+            </dd>
+          </template>
+        </dl>
+      </section>
     </ODialog>
   </OPageLayout>
 </template>

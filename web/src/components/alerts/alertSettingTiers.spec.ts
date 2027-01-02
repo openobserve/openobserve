@@ -60,6 +60,11 @@ describe("tier rules", () => {
     expect(tierAvailable("createsIncident", ctx(ALL_ON))).toBe(true);
   });
 
+  it("a built-in detection offers no recovery message", () => {
+    expect(tierAvailable("recovery", ctx({ builtInDetection: true }))).toBe(false);
+    expect(tierAvailable("recovery", ctx())).toBe(true);
+  });
+
   it("a set or revealed setting shows", () => {
     for (const over of [
       { isSet: (id: AlertSettingId) => id === "holdFor" },

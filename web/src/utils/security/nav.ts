@@ -42,6 +42,12 @@ export const securityNavLinks = (t: TranslateFn): NavItem[] => [
     name: "securityEntities",
   },
   {
+    title: t("siem.nav.vulnerabilities"),
+    icon: "bug-report",
+    link: "/security/vulnerabilities",
+    name: "securityVulnerabilities",
+  },
+  {
     title: t("siem.nav.intel"),
     icon: "brain-circuit",
     link: "/security/intel",

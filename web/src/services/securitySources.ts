@@ -208,6 +208,8 @@ export interface AttachPlan {
   feeds: string[];
   /** Stream columns the pack writes over; a different value of the stream's own moves to `moves_to`. */
   overwrites?: { column: string; moves_to: string }[];
+  /** What Security sets up by itself once rows have gone through the pack. */
+  sets_up?: { detection_title: string };
 }
 
 export interface AttachResult {

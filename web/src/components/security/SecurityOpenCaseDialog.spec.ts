@@ -82,4 +82,32 @@ describe("SecurityOpenCaseDialog", () => {
     });
     expect(submit.mock.calls[0][0].caseId).toBeUndefined();
   });
+
+  it("keeps an image's title fixed and sends the plan as the note, with no entities", async () => {
+    const submit = vi.fn().mockResolvedValue(true);
+    wrapper = mount(SecurityOpenCaseDialog, {
+      props: {
+        open: true,
+        subject: "image",
+        defaultTitle: "Rebuild shop/api:1.4",
+        defaultPriority: "P2",
+        defaultNote: "Upgrade first",
+        entities: [],
+        submit,
+      },
+    });
+    await flushPromises();
+    const title = wrapper.find(
+      'input[data-test="security-open-case-title"], [data-test="security-open-case-title"] input',
+    );
+    expect(title.attributes("readonly")).toBeDefined();
+    await wrapper.find("form").trigger("submit");
+    await vi.waitFor(() => expect(submit).toHaveBeenCalled());
+    expect(submit).toHaveBeenCalledWith({
+      title: "Rebuild shop/api:1.4",
+      priority: "P2",
+      entities: [],
+      note: "Upgrade first",
+    });
+  });
 });

@@ -80,7 +80,7 @@ const toneLabel = (tone: NoticeTone) => t(`siem.notices.tone.${tone}`);
         />
         <span v-if="expanded" class="min-w-0">{{ notice.text }}</span>
         <span v-else class="min-w-0 truncate"
-          >{{ notice.text }}<OTooltip :content="raw(notice.text)"
+          >{{ notice.text }}<OTooltip overflow-only :content="raw(notice.text)"
         /></span>
         <OButton
           v-if="notice.actionLabel && notice.onAction"
