@@ -16,13 +16,23 @@
 use std::sync::Arc;
 
 use arrow::compute::SortOptions;
+use arrow_schema::Schema;
 use datafusion::{
     common::{
-        Result,
+        Result, ScalarValue,
         tree_node::{Transformed, TreeNode, TreeNodeRecursion},
     },
     config::ConfigOptions,
-    physical_expr::expressions::Column,
+    logical_expr::{
+        Operator,
+        interval_arithmetic::Interval,
+        sort_properties::{ExprProperties, SortProperties},
+    },
+    physical_expr::{
+        LexOrdering, PhysicalExpr,
+        expressions::{BinaryExpr, Column, Literal},
+        utils::collect_columns,
+    },
     physical_optimizer::PhysicalOptimizerRule,
     physical_plan::{
         ChildrenPropertiesMode, ExecutionPlan, ReplaceChildrenOptions,
@@ -88,25 +98,28 @@ fn add_topk_below_sort(
 }
 
 fn topk_cut(node: &Arc<dyn ExecutionPlan>) -> Option<TopkCut> {
-    let first = if let Some(sort) = node.downcast_ref::<SortExec>() {
-        sort.expr().first()
+    let ordering = if let Some(sort) = node.downcast_ref::<SortExec>() {
+        sort.expr()
     } else {
-        node.downcast_ref::<SortPreservingMergeExec>()?
-            .expr()
-            .first()
+        node.downcast_ref::<SortPreservingMergeExec>()?.expr()
     };
     // A sort without a fetch needs every group.
     let limit = node.fetch()? as u64;
-    let column = first.expr.downcast_ref::<Column>()?;
+
     Some(TopkCut {
-        field: sorted_aggregate(node, column.index())?,
-        options: first.options,
+        field: sorted_aggregate(node, ordering)?,
+        options: ordering.first().options,
         limit,
     })
 }
 
-/// Name of the aggregate behind output `column` of `sort`, if a cut by it keeps every winner.
-fn sorted_aggregate(sort: &Arc<dyn ExecutionPlan>, mut column: usize) -> Option<String> {
+/// Name of the aggregate that leads `ordering`, if a cut by it keeps every winner of `sort`.
+fn sorted_aggregate(sort: &Arc<dyn ExecutionPlan>, ordering: &LexOrdering) -> Option<String> {
+    let first = ordering.first();
+    // Two sums can tie after `/ 1024`; a later sort key then picks a group the cut may drop.
+    let allow_ties = ordering.len() == 1;
+    let mut column = ordered_column(&first.expr, &sort.schema(), first.options, allow_ties)?;
+
     let mut node = sort;
     while let [child] = node.children().as_slice() {
         if let Some(agg) = child.downcast_ref::<AggregateExec>() {
@@ -118,7 +131,8 @@ fn sorted_aggregate(sort: &Arc<dyn ExecutionPlan>, mut column: usize) -> Option<
         }
         if let Some(projection) = child.downcast_ref::<ProjectionExec>() {
             let expr = &projection.expr().get(column)?.expr;
-            column = expr.downcast_ref::<Column>()?.index();
+            let schema = projection.input().schema();
+            column = ordered_column(expr, &schema, first.options, allow_ties)?;
         } else if !matches!(
             child.name(),
             // A filter or join here makes a pre-cut drop real winners.
@@ -133,6 +147,70 @@ fn sorted_aggregate(sort: &Arc<dyn ExecutionPlan>, mut column: usize) -> Option<
         node = child;
     }
     None
+}
+
+/// The only column `expr` reads, if rows sorted by that column are also sorted by `expr`.
+fn ordered_column(
+    expr: &Arc<dyn PhysicalExpr>,
+    schema: &Schema,
+    options: SortOptions,
+    allow_ties: bool,
+) -> Option<usize> {
+    let columns: Vec<_> = collect_columns(expr).into_iter().collect();
+    let [column] = columns.as_slice() else {
+        return None;
+    };
+    let properties = properties_over_sorted_column(expr, schema, options).ok()?;
+
+    let ordered = properties.sort_properties == SortProperties::Ordered(options);
+    (ordered && (allow_ties || properties.strictly_order_preserving)).then(|| column.index())
+}
+
+/// DataFusion's ordering derivation, given that the column `expr` reads is sorted by `options`.
+fn properties_over_sorted_column(
+    expr: &Arc<dyn PhysicalExpr>,
+    schema: &Schema,
+    options: SortOptions,
+) -> Result<ExprProperties> {
+    if expr.downcast_ref::<Column>().is_some() {
+        return Ok(ExprProperties {
+            sort_properties: SortProperties::Ordered(options),
+            range: Interval::make_unbounded(&expr.data_type(schema)?)?,
+            preserves_lex_ordering: false,
+            strictly_order_preserving: true,
+        });
+    }
+
+    let children = expr
+        .children()
+        .into_iter()
+        .map(|child| properties_over_sorted_column(child, schema, options))
+        .collect::<Result<Vec<_>>>()?;
+
+    // DataFusion derives no order for a division, the usual way to show bytes as MB.
+    if is_division_by_positive_literal(expr) {
+        return Ok(ExprProperties {
+            sort_properties: children[0].sort_properties,
+            range: Interval::make_unbounded(&expr.data_type(schema)?)?,
+            preserves_lex_ordering: false,
+            strictly_order_preserving: false,
+        });
+    }
+
+    expr.get_properties(&children)
+}
+
+fn is_division_by_positive_literal(expr: &Arc<dyn PhysicalExpr>) -> bool {
+    let Some(binary) = expr.downcast_ref::<BinaryExpr>() else {
+        return false;
+    };
+    let Some(divisor) = binary.right().downcast_ref::<Literal>() else {
+        return false;
+    };
+
+    *binary.op() == Operator::Divide
+        && ScalarValue::new_zero(&divisor.value().data_type())
+            .is_ok_and(|zero| *divisor.value() > zero)
 }
 
 fn eligible_aggregate(agg: &AggregateExec, column: usize) -> Option<String> {
@@ -167,12 +245,17 @@ fn insert_topk(
         return Ok(None);
     };
     let new_child = match child.downcast_ref::<AggregateExec>().map(|agg| agg.mode()) {
-        Some(AggregateMode::PartialReduce) => Some(Arc::new(AggregateTopkExec::try_new(
-            Arc::clone(child),
-            &cut.field,
-            cut.options,
-            cut.limit,
-        )?) as Arc<dyn ExecutionPlan>),
+        Some(AggregateMode::PartialReduce) => {
+            match AggregateTopkExec::try_new(Arc::clone(child), &cut.field, cut.options, cut.limit)
+            {
+                Ok(topk) => Some(Arc::new(topk) as Arc<dyn ExecutionPlan>),
+                // The search is correct without the cut, only slower.
+                Err(e) => {
+                    log::warn!("AggregateTopkRule: skipped the per-node cut: {e}");
+                    None
+                }
+            }
+        }
         // A Partial's output can split one key across rows, and below it is another query level.
         Some(AggregateMode::Partial | AggregateMode::Single | AggregateMode::SinglePartitioned) => {
             None
@@ -244,6 +327,14 @@ mod tests {
 
     async fn topk_plan(select_expr: &str, partial_reduce: bool) -> String {
         enable_topk();
+        let plan = limited_plan(select_expr, partial_reduce).await;
+        let plan = AggregateTopkRule::new(10)
+            .optimize(plan, &ConfigOptions::default())
+            .unwrap();
+        displayable(plan.as_ref()).indent(true).to_string()
+    }
+
+    async fn limited_plan(select_expr: &str, partial_reduce: bool) -> Arc<dyn ExecutionPlan> {
         let schema = Arc::new(Schema::new(vec![
             Field::new("name", DataType::Utf8, false),
             Field::new("v", DataType::Int64, false),
@@ -261,15 +352,12 @@ mod tests {
             .create_physical_plan()
             .await
             .unwrap();
-        let plan = if partial_reduce {
+
+        if partial_reduce {
             with_partial_reduce(plan)
         } else {
             plan
-        };
-        let plan = AggregateTopkRule::new(10)
-            .optimize(plan, &ConfigOptions::default())
-            .unwrap();
-        displayable(plan.as_ref()).indent(true).to_string()
+        }
     }
 
     #[tokio::test]
@@ -292,6 +380,17 @@ mod tests {
         // Without PartialReduce one group may span rows, so cutting them would lose counts.
         let plan = topk_plan("count(v)", false).await;
         assert!(!plan.contains("AggregateTopkExec"), "{plan}");
+    }
+
+    #[tokio::test]
+    async fn test_a_cut_on_a_missing_field_is_skipped() {
+        let plan = limited_plan("count(v)", true).await;
+        let cut = TopkCut {
+            field: "missing".to_string(),
+            options: SortOptions::default(),
+            limit: 10,
+        };
+        assert!(insert_topk(&plan, &cut).unwrap().is_none());
     }
 
     #[tokio::test]
@@ -628,10 +727,6 @@ mod tests {
                 false,
             ),
             (
-                format!("SELECT name, -x AS y FROM ({grouped}) ORDER BY y DESC LIMIT 2"),
-                false,
-            ),
-            (
                 format!("SELECT name, x FROM ({grouped}) ORDER BY x DESC LIMIT 2 OFFSET 3"),
                 true,
             ),
@@ -648,6 +743,41 @@ mod tests {
                 expected,
                 "{sql}\n{plan}"
             );
+        }
+    }
+
+    /// The sums are 1024 apart, so a cut in the wrong order loses the real top 10.
+    #[tokio::test]
+    async fn test_topk_follows_only_expressions_in_the_aggregate_order() {
+        let rows: Vec<_> = (0..5000)
+            .map(|i| (format!("k{i:05}"), Some(i * 1024)))
+            .collect();
+        let cases = [
+            ("x / 1024", "y DESC", true),
+            ("x / 1024 / 2.0", "y", true),
+            ("round(x / 1024.0, 2)", "y DESC", true),
+            ("x", "x / 1024 DESC", true),
+            // Every group ties at 0, so only the name picks the winners.
+            ("x / 10000000", "y DESC, name", false),
+            ("x / -1024", "y DESC", false),
+            ("x * -1", "y DESC", false),
+            ("x % 5003", "y DESC", false),
+            ("x / length(name)", "y DESC", false),
+        ];
+
+        for (expr, order, expected) in cases {
+            let sql = format!(
+                "SELECT name, {expr} AS y FROM (SELECT name, sum(v) AS x FROM t GROUP BY name) \
+                 ORDER BY {order} LIMIT 10"
+            );
+            let [(with_topk, plan), (without_topk, _)] =
+                run_with_and_without_topk(rows.clone(), &sql).await;
+            assert_eq!(
+                plan.contains("AggregateTopkExec"),
+                expected,
+                "{sql}\n{plan}"
+            );
+            assert_eq!(with_topk, without_topk, "{sql}\n{plan}");
         }
     }
 }
