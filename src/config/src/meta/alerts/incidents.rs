@@ -1169,6 +1169,9 @@ pub enum IncidentEventType {
         stream: String,
         /// The event's own time, in microseconds.
         event_at: i64,
+        /// The container image a scanner's event is about.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        image: Option<String>,
     },
 
     /// A different detection joined the security case.
@@ -1771,11 +1774,13 @@ impl IncidentEvent {
         user_id: impl Into<String>,
         stream: impl Into<String>,
         event_at: i64,
+        image: Option<String>,
     ) -> Self {
         Self::now(IncidentEventType::EventAttached {
             user_id: user_id.into(),
             stream: stream.into(),
             event_at,
+            image,
         })
     }
 
@@ -2528,6 +2533,7 @@ mod tests {
                 user_id: "u".into(),
                 stream: "s".into(),
                 event_at: 1,
+                image: None,
             },
             IncidentEventType::DetectionJoined {
                 alert_id: "a".into(),

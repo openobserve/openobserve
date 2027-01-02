@@ -30,6 +30,7 @@ use o2_enterprise::enterprise::security::{
 };
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
+    alerts::alert::detection_streams,
     auth::UserEmail,
     authz::unavailable::{SITE_PERMISSION_CHECK, require_permission, unavailable_response},
 };
@@ -687,7 +688,7 @@ fn keyed(group_values: &serde_json::Value) -> bool {
         .any(|key| dims.contains_key(*key))
 }
 
-/// The detection's stream columns; `None` for org-wide exceptions, which match any stream.
+/// The columns of the detection's streams; `None` for org-wide exceptions, which match any stream.
 async fn detection_columns(org_id: &str, alert_id: &str) -> Result<Option<Vec<String>>, Response> {
     if alert_id == ALL_DETECTIONS {
         return Ok(None);
@@ -706,12 +707,14 @@ async fn detection_columns(org_id: &str, alert_id: &str) -> Result<Option<Vec<St
         Ok(None) => return Err(not_found()),
         Err(e) => return Err(MetaHttpResponse::internal_error(e)),
     };
-    match infra::schema::get(org_id, &alert.stream_name, alert.stream_type).await {
-        Ok(schema) => Ok(Some(
-            schema.fields().iter().map(|f| f.name().clone()).collect(),
-        )),
-        Err(e) => Err(MetaHttpResponse::internal_error(e)),
+    let mut columns = Vec::new();
+    for stream in detection_streams(&alert) {
+        let schema = infra::schema::get(org_id, &stream, alert.stream_type)
+            .await
+            .map_err(MetaHttpResponse::internal_error)?;
+        columns.extend(schema.fields().iter().map(|f| f.name().clone()));
     }
+    Ok(Some(columns))
 }
 
 async fn read_tuning(org_id: &str) -> Result<Arc<TuningSettings>, Response> {
@@ -790,21 +793,23 @@ async fn exception_targets(org_id: &str, alert_id: &str) -> Vec<ExceptionTarget>
         else {
             continue;
         };
-        let key = (alert.stream_type.to_string(), alert.stream_name.clone());
-        if !schemas.contains_key(&key) {
-            let columns = infra::schema::get(org_id, &alert.stream_name, alert.stream_type)
-                .await
-                .map(|schema| schema.fields().iter().map(|f| f.name().clone()).collect())
-                .unwrap_or_default();
-            schemas.insert(key.clone(), columns);
+        for stream in detection_streams(&alert) {
+            let key = (alert.stream_type.to_string(), stream.clone());
+            if !schemas.contains_key(&key) {
+                let columns = infra::schema::get(org_id, &stream, alert.stream_type)
+                    .await
+                    .map(|schema| schema.fields().iter().map(|f| f.name().clone()).collect())
+                    .unwrap_or_default();
+                schemas.insert(key.clone(), columns);
+            }
+            targets.push(ExceptionTarget {
+                alert_id: alert.id.map(|id| id.to_string()).unwrap_or_default(),
+                name: alert.name.clone(),
+                sql: sql.clone(),
+                stream,
+                columns: schemas.get(&key).cloned().unwrap_or_default(),
+            });
         }
-        targets.push(ExceptionTarget {
-            alert_id: alert.id.map(|id| id.to_string()).unwrap_or_default(),
-            name: alert.name,
-            sql,
-            stream: alert.stream_name,
-            columns: schemas.get(&key).cloned().unwrap_or_default(),
-        });
     }
     targets
 }

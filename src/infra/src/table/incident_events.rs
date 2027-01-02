@@ -26,6 +26,7 @@ use crate::{
 
 /// The author of the comments the system writes, such as a resolve while muted.
 pub const SYSTEM_COMMENTER: &str = "system";
+pub const MAX_COMMENT_BYTES: usize = 10_000;
 
 /// Encode events for storage, surfacing failures instead of writing a null column.
 ///

@@ -41,7 +41,7 @@ use o2_enterprise::enterprise::security::{
 };
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
-    alerts::alert::get_by_id,
+    alerts::alert::{detection_streams, get_by_id},
     auth::UserEmail,
     authz::unavailable::{
         AuthzUnavailable, authz_unavailable_response, require_permission, search_unavailable,
@@ -342,8 +342,9 @@ pub async fn get_detection_evidence(
     {
         return resp;
     }
+    let streams = detection_streams(&alert);
     if let Err(resp) =
-        super::guard_stream_reads(&org_id, &user_id, [alert.stream_name.as_str()]).await
+        super::guard_stream_reads(&org_id, &user_id, streams.iter().map(String::as_str)).await
     {
         return resp;
     }
@@ -351,7 +352,7 @@ pub async fn get_detection_evidence(
     let attr = |key: &str| attrs.get(key).cloned().unwrap_or_default();
     let stream = alert.stream_name.clone();
     if attr("sigma_yaml").trim().is_empty() {
-        return ruleless_evidence(&org_id, &user_id, &alert, &params).await;
+        return ruleless_evidence(&org_id, &user_id, &alert, &streams, &params).await;
     }
     let rule = match sigma::parse_any(&attr("sigma_yaml")) {
         Ok(rule) => rule,
@@ -444,6 +445,7 @@ pub async fn get_detection_evidence(
             return MetaHttpResponse::json(evidence);
         }
     };
+    let queries = queries.into_iter().map(|sql| vec![(stream.clone(), sql)]);
     evidence_response(&org_id, &user_id, evidence, groups.into_iter().zip(queries)).await
 }
 
@@ -452,6 +454,7 @@ async fn ruleless_evidence(
     org_id: &str,
     user_id: &str,
     alert: &Alert,
+    streams: &[String],
     params: &EvidenceParams,
 ) -> Response {
     let id = alert.id.map(|id| id.to_string()).unwrap_or_default();
@@ -481,8 +484,9 @@ async fn ruleless_evidence(
     let queried: Vec<_> = groups
         .into_iter()
         .map(|group| {
-            let sql = group_rows_sql(&alert.stream_name, &columns, &group);
-            (group, sql)
+            let sql = |stream: &String| (stream.clone(), group_rows_sql(stream, &columns, &group));
+            let queries = streams.iter().map(sql).collect();
+            (group, queries)
         })
         .collect();
     evidence_response(org_id, user_id, evidence, queried).await
@@ -511,29 +515,45 @@ fn group_rows_sql(stream: &str, columns: &[&str], group: &FiredGroup) -> String 
     format!("SELECT * FROM {stream} WHERE {}", filters.join(" AND "))
 }
 
-/// Runs each group's query over the group's own span and answers with the rows.
+/// Runs each group's query per stream over the group's own span and answers with the rows.
 async fn evidence_response(
     org_id: &str,
     user_id: &str,
     mut evidence: DetectionEvidence,
-    queries: impl IntoIterator<Item = (FiredGroup, String)>,
+    queries: impl IntoIterator<Item = (FiredGroup, Vec<(String, String)>)>,
 ) -> Response {
-    for (group, sql) in queries {
-        let rows = match try_search_rows(
-            org_id,
-            user_id,
-            &evidence.stream,
-            sql.clone(),
-            group.first_seen,
-            group.last_seen + 1,
-            EVIDENCE_ROWS,
-        )
-        .await
-        {
-            Ok(rows) => rows.unwrap_or_default(),
-            Err(outage) => return authz_unavailable_response(outage),
-        };
-        evidence.groups.push(EvidenceGroup { group, sql, rows });
+    for (group, queries) in queries {
+        let mut rows = Vec::new();
+        let mut shown = None;
+        for (stream, sql) in queries {
+            let found = match try_search_rows(
+                org_id,
+                user_id,
+                &stream,
+                sql.clone(),
+                group.first_seen,
+                group.last_seen + 1,
+                EVIDENCE_ROWS - rows.len() as i64,
+            )
+            .await
+            {
+                Ok(found) => found.unwrap_or_default(),
+                Err(outage) => return authz_unavailable_response(outage),
+            };
+            // The query shown is the first that found something.
+            if shown.is_none() || rows.is_empty() && !found.is_empty() {
+                shown = Some(sql);
+            }
+            rows.extend(found);
+            if rows.len() as i64 >= EVIDENCE_ROWS {
+                break;
+            }
+        }
+        evidence.groups.push(EvidenceGroup {
+            group,
+            sql: shown.unwrap_or_default(),
+            rows,
+        });
     }
     MetaHttpResponse::json(evidence)
 }

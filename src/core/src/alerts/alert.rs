@@ -36,7 +36,7 @@ use config::{
         },
         folder::{DEFAULT_FOLDER, Folder, FolderType},
         search::{SearchEventContext, SearchEventType},
-        sql::{TableReferenceExt, resolve_stream_names_with_type},
+        sql::{TableReferenceExt, resolve_stream_names, resolve_stream_names_with_type},
         stream::StreamType,
     },
     utils::{
@@ -2820,6 +2820,35 @@ pub fn manual_trigger_row(alert: &Alert) -> Map<String, Value> {
     row
 }
 
+/// A manual trigger of the vulnerability detection, which looks for no CVE.
+#[cfg(feature = "enterprise")]
+pub(super) fn is_vulnerabilities_test(alert: &Alert, row: Option<&Map<String, Value>>) -> bool {
+    is_vulnerabilities_detection(alert)
+        && row
+            .and_then(|row| row.get("trigger_type"))
+            .and_then(Value::as_str)
+            == Some("manual")
+}
+
+/// The daily message would count the synthetic row as a CVE; a person's own template stays.
+#[cfg(feature = "enterprise")]
+fn vulnerabilities_test_template(alert: &Alert, rows: &[Map<String, Value>]) -> Option<Template> {
+    use o2_enterprise::enterprise::security::vuln;
+
+    if alert.template.as_deref() != Some(vuln::TEMPLATE_NAME)
+        || !is_vulnerabilities_test(alert, rows.first())
+    {
+        return None;
+    }
+    Some(Template {
+        org_id: config::META_ORG_ID.to_string(),
+        name: format!("{}_test", vuln::TEMPLATE_NAME),
+        body: serde_json::to_string(&vuln::test_message()).ok()?,
+        kind: TemplateKind::Content,
+        ..Default::default()
+    })
+}
+
 /// Puts an incident notification failure, which the destination send never saw, before its errors.
 pub(crate) fn with_incident_notify_error(
     error_message: String,
@@ -3197,6 +3226,8 @@ impl AlertExt for Alert {
         } else {
             None
         };
+        #[cfg(feature = "enterprise")]
+        let alert_template = vulnerabilities_test_template(self, rows).or(alert_template);
 
         // §5.1 Template snapshot: resolve EVERY destination and its template
         // before any send. Two things follow from doing this up front:
@@ -4704,8 +4735,18 @@ fn data_link_label(alert: &Alert) -> &'static str {
     }
 }
 
-fn is_vulnerabilities_detection(alert: &Alert) -> bool {
+pub(crate) fn is_vulnerabilities_detection(alert: &Alert) -> bool {
     builtin_detection(alert.context_attributes.as_ref()) == Some(VULNERABILITIES_BUILTIN)
+}
+
+/// The streams a Security detection reads: the one it names, and for the vulnerability detection
+/// every scanner stream of its query.
+pub fn detection_streams(alert: &Alert) -> Vec<String> {
+    let sql = alert.query_condition.sql.as_deref().unwrap_or_default();
+    match is_vulnerabilities_detection(alert).then(|| resolve_stream_names(sql)) {
+        Some(Ok(streams)) if !streams.is_empty() => streams,
+        _ => vec![alert.stream_name.clone()],
+    }
 }
 
 fn traces_alert_url(cfg: &config::Config, alert: &Alert, start_time: i64, end_time: i64) -> String {
@@ -9943,6 +9984,39 @@ mod tests {
         let alert = manual_alert("my_alert");
         let row = manual_trigger_row(&alert);
         assert!(!row.contains_key("alert_id"));
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_manual_trigger_of_the_vulnerability_detection_reads_as_a_test() {
+        use o2_enterprise::enterprise::security::vuln;
+
+        let detection = vuln::detection("scans", String::new());
+        let rows = [manual_trigger_row(&detection)];
+        let template = vulnerabilities_test_template(&detection, &rows).unwrap();
+        // Parsed templates are cached by name, so sharing the daily one's name would mix them up.
+        assert_ne!(template.name, vuln::TEMPLATE_NAME);
+        let spec = db::alerts::templates::get_parsed_content(&template).unwrap();
+        let ctx = crate::alerts::notifications::NotificationContext {
+            alert_count: "1".to_string(),
+            row_columns: build_row_columns(&rows),
+            rows: rows.to_vec(),
+            ..Default::default()
+        };
+        let shown = crate::alerts::notifications::resolve_content(&spec, &ctx, "slack");
+        assert_eq!(shown.title, "Test: New high or critical CVEs");
+        assert_eq!(shown.body_markdown, "Test message. No CVEs were checked.");
+        assert_eq!(shown.row_lines, None);
+
+        let found = serde_json::json!({"o2_vuln_cve": "CVE-1"});
+        let found = [found.as_object().unwrap().clone()];
+        let ordinary = manual_alert("my_alert");
+        for (alert, rows) in [
+            (&detection, &found),
+            (&ordinary, &[manual_trigger_row(&ordinary)]),
+        ] {
+            assert!(vulnerabilities_test_template(alert, rows).is_none());
+        }
     }
 
     #[test]

@@ -15,6 +15,8 @@
 
 //! Security (SIEM) permission checks shared by the API crates.
 
+pub mod vulnerabilities;
+
 use std::{
     collections::{HashMap, HashSet},
     future::Future,

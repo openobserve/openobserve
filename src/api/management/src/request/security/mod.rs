@@ -1143,15 +1143,22 @@ pub(crate) mod tests {
             let builtin = [("siem_builtin", "vulnerabilities")];
             let (id, root) = stored_siem_detection_with(&org, &builtin).await;
             tests::grant(&root, &["GET", "POST"]);
-            checker.grant_read(&root, &logs(&org, "web"));
             let path = || Path((org.clone(), id.clone()));
+            let key = db::alerts::alert::cache_alert_key(&org, &id);
+            if let Some((_, alert)) = common::infra::config::ALERTS.write().await.get_mut(&key) {
+                let sql = "SELECT a FROM \"web\" UNION ALL SELECT a FROM \"edr\"";
+                std::sync::Arc::make_mut(alert).query_condition.sql = Some(sql.to_string());
+            }
 
-            let params: EvidenceParams = serde_json::from_value(
-                serde_json::json!({"firing_time": 1, "start_time": 1, "end_time": 2}),
-            )
-            .unwrap();
-            let evidence = get_detection_evidence(path(), Query(params), caller(&root)).await;
-            assert_eq!(evidence.status(), StatusCode::OK);
+            for (readable, status) in [("web", StatusCode::FORBIDDEN), ("edr", StatusCode::OK)] {
+                checker.grant_read(&root, &logs(&org, readable));
+                let params: EvidenceParams = serde_json::from_value(
+                    serde_json::json!({"firing_time": 1, "start_time": 1, "end_time": 2}),
+                )
+                .unwrap();
+                let evidence = get_detection_evidence(path(), Query(params), caller(&root)).await;
+                assert_eq!(evidence.status(), status, "{readable}");
+            }
             let content = get_detection_content(path(), caller(&root)).await;
             assert_eq!(content.status(), StatusCode::OK);
 

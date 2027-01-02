@@ -102,6 +102,16 @@ pub fn list_stream_settings_keys(org_id: &str) -> Vec<String> {
         .collect()
 }
 
+/// Every org's `org/type/name` keys whose settings `wanted` accepts, from one walk of the snapshot.
+pub fn stream_settings_keys_where(wanted: impl Fn(&StreamSettings) -> bool) -> Vec<String> {
+    STREAM_SETTINGS_ATOMIC
+        .load()
+        .iter()
+        .filter(|(_, settings)| wanted(settings))
+        .map(|(key, _)| key.clone())
+        .collect()
+}
+
 /// Republish the atomic snapshot from the locked map. Called with the write
 /// lock held so concurrent mutations cannot publish snapshots out of order;
 /// the clone is shallow (String keys + Arc refcount bumps).

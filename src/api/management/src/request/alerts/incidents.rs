@@ -1998,7 +1998,7 @@ pub async fn post_incident_comment(
     if body.comment.trim().is_empty() {
         return MetaHttpResponse::bad_request("Comment cannot be blank");
     }
-    if body.comment.len() > 10_000 {
+    if body.comment.len() > infra::table::incident_events::MAX_COMMENT_BYTES {
         return MetaHttpResponse::bad_request("Comment must be 10,000 characters or fewer");
     }
 

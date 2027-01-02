@@ -70,8 +70,10 @@ async fn cleanup_related_resources(
         db::alerts::alert::list_fully_decoded(&org_id, Some(stream_type), Some(&stream_name))
             .await
             .map_err(|error| alert_cleanup_error(error.into()))?;
+    // Its setup moves it to the other attached streams, or removes it with the last one.
     let alert_ids = alerts
         .iter()
+        .filter(|alert| !crate::alerts::alert::is_vulnerabilities_detection(alert))
         .filter_map(|alert| alert.id)
         .collect::<Vec<_>>();
     let client = infra::db::get_orm_client_rw().await;
@@ -228,6 +230,12 @@ mod tests {
         alert.name = "on_checkout".into();
         alert.stream_name = "checkout".into();
         let conn = infra::db::get_orm_client_rw().await;
+        let mut builtin =
+            o2_enterprise::enterprise::security::vuln::detection("checkout", "".into());
+        builtin.template = None;
+        db::alerts::alert::create(conn, &org, "default", builtin, false)
+            .await
+            .unwrap();
         let stored = db::alerts::alert::create(conn, &org, "default", alert, false)
             .await
             .unwrap();

@@ -499,6 +499,8 @@ pub struct CaseEvent {
     pub at: i64,
     /// The event's fields; they name the case's host, user or address.
     pub fields: Map<String, Value>,
+    /// The container image the event's stored row names; never what a request claims.
+    pub image: Option<String>,
     /// What the analyst confirmed when opening the case; empty keeps the derived defaults.
     pub opening: EventCaseOpening,
 }
@@ -1730,6 +1732,10 @@ pub async fn correlate_alert_to_incident(
 ) -> Result<Option<CorrelatedIncident>, anyhow::Error> {
     use o2_enterprise::enterprise::security::{cases, detection};
 
+    // The daily message would join a case that a test message opened, and be withheld as a repeat.
+    if super::alert::is_vulnerabilities_test(alert, Some(result_row)) {
+        return Ok(None);
+    }
     let siem = detection::is_siem(alert.context_attributes.as_ref());
     let role = cases::EntityRole::of_attributes(alert.context_attributes.as_ref());
     let group_by = detection::group_by(alert.context_attributes.as_ref());
@@ -1781,8 +1787,8 @@ pub async fn correlate_alert_to_incident(
         .group_window_micros();
     // One case per entity and window, so old and current evidence never share a case.
     let mut merged: Option<CorrelatedIncident> = None;
-    let mut parts =
-        cases::case_partitions(notify_rows, role, &group_by, group_window, history_before);
+    let gap = case_gap(alert, group_window);
+    let mut parts = cases::case_partitions(notify_rows, role, &group_by, gap, history_before);
     resolve_bare_accounts(&alert.org_id, parts.iter_mut().map(|p| &mut p.entity)).await;
     let named: Vec<&cases::Entity> = parts.iter().filter_map(|p| p.entity.as_ref()).collect();
     record_entity_evaluations(alert, &named, triggered_at).await;
@@ -1821,6 +1827,13 @@ pub async fn correlate_alert_to_incident(
         record_risk(alert, &parts, triggered_at, &scan, group_window).await;
     }
     Ok(merged)
+}
+
+/// How far apart one firing's rows may lie and still share a case; `None` keeps them all together.
+/// The daily vulnerability message is one, also when it catches up on a missed day.
+#[cfg(feature = "enterprise")]
+fn case_gap(alert: &Alert, group_window: Option<i64>) -> Option<i64> {
+    group_window.filter(|_| !super::alert::is_vulnerabilities_detection(alert))
 }
 
 /// The change row of a firing that opened an incident, joined one as a new alert or raised it.
@@ -2698,7 +2711,11 @@ async fn correlate_rows(
             cases::event_span(evidence).unwrap_or((triggered_at, triggered_at));
         let attrs = alert.context_attributes.as_ref();
         let key = cases::detection_key(attrs, &alert.get_unique_key());
-        let options = cases::CaseOptions::of_attributes(attrs);
+        let mut options = cases::CaseOptions::of_attributes(attrs);
+        if super::alert::is_vulnerabilities_detection(alert) {
+            // None to join: a joined case sends no message.
+            options.span_minutes = Some(0);
+        }
         if let (Some(entity), Some(window)) = (entity.as_ref(), settings.group_window_micros()) {
             entity_guard = Some(siem_entity_lock(&alert.org_id, entity).lock().await);
             let span = (first_event_at, last_event_at);
@@ -5394,6 +5411,14 @@ async fn announce_opened(
         }
     }
 
+    if let Some(note) = subject.title_inputs.as_ref().and_then(cve_note) {
+        let author = infra::table::incident_events::SYSTEM_COMMENTER;
+        let note = IncidentEvent::comment(author, note);
+        if let Err(e) = infra::table::incident_events::append(org_id, incident_id, note).await {
+            log::error!("[incidents] could not list the CVEs of case {org_id}/{incident_id}: {e}");
+        }
+    }
+
     log::info!(
         "[incidents] Created new incident {incident_id} for alert '{}' (key_type: {key_type:?}, severity: {severity})",
         subject.name,
@@ -5455,6 +5480,41 @@ async fn announce_opened(
         );
     }
     Ok(())
+}
+
+/// The vulnerability message's title and lines, for the case it links to; `None` for other alerts.
+fn cve_note(inputs: &super::incident_title::TitleInputs<'_>) -> Option<String> {
+    use infra::table::incident_events::MAX_COMMENT_BYTES;
+
+    if !super::alert::is_vulnerabilities_detection(inputs.alert) {
+        return None;
+    }
+    let ctx = super::notifications::NotificationContext {
+        alert_count: inputs.notify_rows.len().to_string(),
+        row_columns: super::notifications::context::build_row_columns(inputs.notify_rows),
+        rows: inputs.notify_rows.to_vec(),
+        ..Default::default()
+    };
+    let message = o2_enterprise::enterprise::security::vuln::message();
+    // A plain-text channel, since a note is shown as written, without markdown.
+    let shown = super::notifications::resolve_content(&message, &ctx, "pagerduty");
+    let mut room = MAX_COMMENT_BYTES;
+    loop {
+        let lines = shown.lines_within(room, str::to_string)?;
+        let note = [&shown.title, &shown.body_markdown]
+            .into_iter()
+            .chain(&lines)
+            .filter(|part| !part.is_empty())
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let over = note.len().saturating_sub(MAX_COMMENT_BYTES);
+        if over == 0 || room == 0 {
+            return Some(note);
+        }
+        // `room` counts characters of up to four bytes, so this never cuts a line too many.
+        room = room.saturating_sub(over.div_ceil(4));
+    }
 }
 
 /// A case replicates without its id, so a peer never holds it as an ops incident that ops
@@ -9914,7 +9974,7 @@ pub async fn attach_event_to_case(
     if let Err(e) = crate::incidents::append_event(
         org_id,
         &case,
-        IncidentEvent::event_attached(user_id, &event.stream, event.at),
+        IncidentEvent::event_attached(user_id, &event.stream, event.at, event.image.clone()),
     )
     .await
     {
@@ -14299,6 +14359,46 @@ mod tests {
     }
 
     #[test]
+    fn a_late_vulnerability_run_stays_one_case_in_its_own_order() {
+        use config::meta::alerts::alert::{SIEM_BUILTIN_ATTRIBUTE, VULNERABILITIES_BUILTIN};
+        use o2_enterprise::enterprise::security::cases::{EntityRole, case_partitions};
+
+        const DAY: i64 = 24 * HOUR_MICROS;
+        let row = |cve: &str, at: i64| {
+            let row = serde_json::json!({"o2_vuln_cve": cve, "_timestamp": at, "first_seen": at, "last_seen": at});
+            row.as_object().unwrap().clone()
+        };
+        // Two daily runs a few seconds more than a day apart, the newer one's worst CVE first.
+        let rows = [
+            row("worst", 2 * DAY + 7),
+            row("next", DAY),
+            row("last", 2 * DAY + 7),
+        ];
+        let cases = |attributes: &[(&str, &str)]| -> Vec<Vec<String>> {
+            let mut alert = Alert::default();
+            let own = |(k, v): &(&str, &str)| (k.to_string(), v.to_string());
+            alert.context_attributes = Some(attributes.iter().map(own).collect());
+            let gap = case_gap(&alert, Some(DAY));
+            let role = EntityRole::of_attributes(alert.context_attributes.as_ref());
+            case_partitions(&rows, role, &[], gap, None)
+                .iter()
+                .map(|part| {
+                    part.rows
+                        .iter()
+                        .map(|r| r["o2_vuln_cve"].to_string())
+                        .collect()
+                })
+                .collect()
+        };
+        let builtin = cases(&[
+            ("siem", "true"),
+            (SIEM_BUILTIN_ATTRIBUTE, VULNERABILITIES_BUILTIN),
+        ]);
+        assert_eq!(builtin, [["\"worst\"", "\"next\"", "\"last\""]]);
+        assert_eq!(cases(&[("siem", "true")]).len(), 2);
+    }
+
+    #[test]
     fn test_a_firing_scans_open_cases_once_not_per_partition() {
         let text = include_str!("incidents.rs");
         let body = |signature: &str| {
@@ -17255,12 +17355,18 @@ mod tests {
                 .as_object()
                 .unwrap()
                 .clone(),
+            image: Some("acme/web:1.2".to_string()),
             opening: Default::default(),
         };
         let widened = attach_event_to_case(&org, Some(&case.id), None, &event, "a@acme.io")
             .await
             .unwrap();
         assert_eq!(widened.last_alert_at, 13 * HOUR);
+        let events = infra::table::incident_events::get_rw(&org, &case.id)
+            .await
+            .unwrap();
+        let attached = serde_json::to_value(events.last().unwrap()).unwrap();
+        assert_eq!(attached["data"]["image"], "acme/web:1.2");
         let opened = attach_event_to_case(&org, None, None, &event, "a@acme.io")
             .await
             .unwrap();
@@ -17391,6 +17497,114 @@ mod tests {
                 .count();
             assert_eq!(notes, noted, "cap {cap}");
         }
+    }
+
+    /// The case the vulnerability message links to lists the message's CVEs, also when a person
+    /// pressed Trigger earlier that day.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn the_daily_vulnerability_case_lists_its_cves() {
+        use config::meta::alerts::incidents::IncidentEventType;
+        use o2_enterprise::enterprise::security::vuln;
+        use svix_ksuid::{Ksuid, KsuidLike};
+
+        use crate::alerts::rca_runs::tests::db;
+
+        const DAY: i64 = 24 * HOUR_MICROS;
+        let _db = db().await;
+        let org = format!("case_cves_{}", config::ider::ksuid());
+        let mut builtin = vuln::detection("scans", String::new());
+        builtin.id = Some(Ksuid::new(None, None));
+        builtin.org_id = org.clone();
+        let rows: Vec<Map<String, Value>> = (1..=51)
+            .map(|n| {
+                let row = serde_json::json!({
+                    "o2_vuln_cve": format!("CVE-{n}"), "fix": "zlib 1.2 → 1.3",
+                    "severity": "critical", "images": "1 image: web:1", "notice": "",
+                    "first_seen": DAY, "last_seen": DAY, "_timestamp": DAY,
+                });
+                row.as_object().unwrap().clone()
+            })
+            .collect();
+        let manual = super::super::alert::manual_trigger_row(&builtin);
+        let test_message = std::slice::from_ref(&manual);
+        let tried = correlate_alert_to_incident(
+            &builtin,
+            &manual,
+            test_message,
+            DAY,
+            None,
+            None,
+            None,
+            None,
+        );
+        assert!(tried.await.unwrap().is_none());
+        let ordinary = siem_alert(&org, "Brute force", "high", &[]);
+        let mut opened = Vec::new();
+        for alert in [&builtin, &ordinary] {
+            let correlated =
+                correlate_alert_to_incident(alert, &rows[0], &rows, DAY, None, None, None, None);
+            let id = correlated.await.unwrap().unwrap();
+            let id = id.outcome.incident_id().to_string();
+            let case = infra::table::alert_incidents::get_rw(&org, &id).await;
+            let events = infra::table::incident_events::get_rw(&org, &id).await;
+            let notes: Vec<_> = events
+                .unwrap()
+                .into_iter()
+                .filter_map(|e| match e.event_type {
+                    IncidentEventType::Comment { user_id, comment } => Some((user_id, comment)),
+                    _ => None,
+                })
+                .collect();
+            opened.push((case.unwrap().unwrap().title.unwrap(), notes));
+        }
+        let (title, notes) = &opened[0];
+        assert_eq!(title, "New high or critical CVEs");
+        let (author, note) = &notes[0];
+        assert_eq!((author.as_str(), notes.len()), ("system", 1));
+        let lines: Vec<&str> = note.lines().collect();
+        assert_eq!(lines[0], "New high or critical CVEs: 51");
+        assert_eq!(
+            lines[1],
+            "zlib 1.2 → 1.3 · CVE-1 · critical · 1 image: web:1"
+        );
+        assert_eq!((lines.len(), lines[51]), (52, "1 more not shown."));
+        assert_eq!(opened[1], ("Brute force".to_string(), Vec::new()));
+
+        // The next days' CVEs came an hour after this one's, and a late one 5 hours before.
+        for at in [DAY + HOUR_MICROS, DAY - 5 * HOUR_MICROS] {
+            let mut next = rows[0].clone();
+            for column in ["first_seen", "last_seen", "_timestamp"] {
+                next.insert(column.to_string(), at.into());
+            }
+            let run = std::slice::from_ref(&next);
+            let correlated =
+                correlate_alert_to_incident(&builtin, &next, run, 2 * DAY, None, None, None, None);
+            let outcome = correlated.await.unwrap().unwrap().outcome;
+            assert!(
+                matches!(
+                    outcome,
+                    IncidentCorrelationOutcome::NewIncidentCreated { .. }
+                ),
+                "each day's message has its own case: {at}"
+            );
+        }
+
+        let mut long = rows.clone();
+        for row in &mut long {
+            row.insert("images".into(), "é".repeat(400).into());
+        }
+        let note = cve_note(&crate::alerts::incident_title::TitleInputs {
+            alert: &builtin,
+            result_row: &long[0],
+            notify_rows: &long,
+            labels: &HashMap::new(),
+        })
+        .unwrap();
+        // The title, then 11 whole lines of about 850 bytes, then the count.
+        assert!(note.len() <= 10_000, "{}", note.len());
+        assert_eq!(note.lines().count(), 13);
+        assert!(note.ends_with("é\n40 more not shown."));
     }
 
     /// A repeat joins its open case whatever the gap, until the case's span runs out.

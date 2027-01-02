@@ -19,6 +19,8 @@ pub mod marks;
 
 /// The AutoObserve engine's kv namespace; the generic `/kv` handler cannot read or write it.
 pub const KV_PREFIX: &str = "_o2_ao/";
+/// What Security's own setup made in an org, so it never brings back what a person deleted.
+pub const SECURITY_KV_PREFIX: &str = "_o2_security/";
 /// Grouped by alert, so deleting an alert lists one prefix (P4-D1).
 pub const DISMISSAL_PREFIX: &str = "_o2_ao/dismissal/";
 pub const KV_MARK_PREFIX: &str = "_o2_ao/mark/";
@@ -26,9 +28,9 @@ pub const KV_SUGGESTION_PREFIX: &str = "_o2_ao/suggestion/";
 /// Every engine stream starts with this (ENT `autoobserve::names`), so it is the writer's scope.
 pub const AUTOOBSERVE_STREAM_PREFIX: &str = "_o2_autoobserve_";
 
-/// Whether a user-supplied kv key could land in the reserved namespace, however it is encoded.
+/// Whether a user-supplied kv key could land in a reserved namespace, however it is encoded.
 pub fn is_reserved_kv_key(key: &str) -> bool {
-    kv_key_in_namespace(key, KV_PREFIX)
+    kv_key_in_namespace(key, KV_PREFIX) || kv_key_in_namespace(key, SECURITY_KV_PREFIX)
 }
 
 /// Whether a user-supplied kv key could land under `prefix`, however it is encoded or cased.
@@ -65,6 +67,7 @@ mod tests {
     #[test]
     fn engine_keys_are_reserved() {
         assert!(is_reserved_kv_key(KV_PREFIX));
+        assert!(is_reserved_kv_key(SECURITY_KV_PREFIX));
         assert!(is_reserved_kv_key(&marks::protected_key("a1", "g")));
         assert!(is_reserved_kv_key(&suggestion_key("s1")));
         assert_eq!(suggestion_key("s1"), "_o2_ao/suggestion/s1");
