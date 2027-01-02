@@ -66,7 +66,6 @@ jobs:
     if: ${{ needs.trigger.outputs.dispatch == 'true' }}
     runs-on: ubuntu-latest
     permissions:
-      pull-requests: write
       contents: read
       statuses: write
     steps:
@@ -90,55 +89,12 @@ jobs:
         run: |
           gh api -X POST "repos/${{ github.repository }}/statuses/${{ github.event.pull_request.head.sha }}" \
             -f state=success -f context=ent-build-status-check -f description="no backend or frontend change; enterprise build not needed"
-      - name: Generate token
-        if: ${{ steps.classify.outputs.run_enterprise == 'true' }}
-        id: generate_token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          private-key: ${{ secrets.PRIVATE_KEY }}
-          app-id: ${{ secrets.APP_ID }}
-          # Set the owner, so the token can be used in all repositories
-          owner: ${{ github.repository_owner }}
-      - name: Set build short sha
-        if: ${{ steps.classify.outputs.run_enterprise == 'true' }}
-        shell: bash
-        run: |
-          unset SHORT_COMMIT_ID
-          echo "SHORT_COMMIT_ID=${GITHUB_HEAD_SHA:0:7}" >> $GITHUB_ENV
-          echo "COMMIT_ID=${GITHUB_HEAD_SHA}" >> $GITHUB_ENV
-
-      - name: Confirm git commit SHA output
-        if: ${{ steps.classify.outputs.run_enterprise == 'true' }}
-        run: echo ${{ env.SHORT_COMMIT_ID }}
-
-      # Posted before the dispatch so it can never overwrite the enterprise result; the trigger guard reads it.
-      - name: Report dispatched
-        id: pending
-        if: ${{ steps.classify.outputs.run_enterprise == 'true' }}
-        continue-on-error: true
+      - name: Request an Enterprise build
+        if: steps.classify.outputs.run_enterprise == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
-          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_HEAD_SHA" \
-            -f state=pending -f context=ent-build-status-check -f description="dispatched to o2-enterprise; waiting for its build"
-
-      - name: Repository Dispatch
-        id: dispatch
-        if: ${{ steps.classify.outputs.run_enterprise == 'true' }}
-        uses: peter-evans/repository-dispatch@28959ce8df70de7be546dd1250a005dd32156697 # v4.0.1
-        env:
-          TOKEN: ${{ steps.generate_token.outputs.token }}
-          BRANCH_NAME: ${{ github.event.pull_request.head.ref }}
-        with:
-          token: ${{ env.TOKEN }} # access token
-          repository: openobserve/o2-enterprise
-          event-type: initiate-enterprise-build
-          client-payload: '{"o2_enterprise_repo": "${{ env.BRANCH_NAME }}", "o2_opensource_repo": "${{ env.BRANCH_NAME }}" ,"o2_commit_id": "${{ env.SHORT_COMMIT_ID }}", "o2_full_commit":"${{env.COMMIT_ID}}", "o2_target_branch": "${{ github.event.pull_request.base.ref }}"}'
-      # A pending left by a dispatch that never went out would make the trigger guard skip the next one for an hour.
-      - name: Report dispatch failed
-        if: ${{ (failure() || cancelled()) && steps.pending.outcome == 'success' && steps.dispatch.outcome != 'success' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_HEAD_SHA" \
-            -f state=error -f context=ent-build-status-check -f description="dispatch to o2-enterprise failed; re-add ready-for-ci or re-approve the PR to retry"
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_HEAD_SHA" --silent \
+            -f state=pending -f context=ent-build-status-check -f description="Enterprise build requested for PR #$PR" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"

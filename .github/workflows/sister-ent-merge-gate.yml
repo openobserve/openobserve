@@ -1,18 +1,12 @@
 name: Sister Enterprise Merge Gate
 
-# An OSS PR with an open, same-named o2-enterprise PR must wait: enterprise merges first.
-# Checks on every PR event and again on the merge-queue commit; it never waits. If it fails, merging
-# the enterprise PR re-runs this job via o2-enterprise sister-gate-auto-rerun.yml (or re-run it by hand).
-# A bot push fires no pull_request_target, so re-add a label to re-check the current head.
-# Make the job `Sister Enterprise PR` a required check on main.
-# Not gated on auto-merge: an all-green PR enters the queue without it, so a skip would pass the check.
-#
-# REQUIRED — secrets.ORG_ADMIN_TOKEN: o2-enterprise Pull requests: read.
+# Open Enterprise sisters block OSS. PAIRED_LANDING_ENABLED writes paired-landing on the OSS head
+# so the latest matching Enterprise PR must have merged into main even after its branch disappears.
 
 on:
   # pull_request_target: the base copy of this file runs, and no PR code is checked out.
   pull_request_target:
-    types: [opened, reopened, synchronize, labeled, auto_merge_enabled]
+    types: [opened, reopened, synchronize, labeled, unlabeled, auto_merge_enabled, auto_merge_disabled]
   merge_group:
 
 concurrency:
@@ -20,19 +14,30 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
+  contents: read
+  statuses: write
   pull-requests: read
 
 jobs:
+  # Keep this check required even without auto-merge. The Enterprise merge wakes it again.
   sister-ent:
     name: Sister Enterprise PR
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v5
+        with:
+          # Only main's paired-queue.cjs may run with Enterprise PR read and OSS status write access.
+          ref: refs/heads/main
+          sparse-checkout: .github/scripts/paired-queue.cjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - env:
           GH_TOKEN: ${{ github.token }}
           ENT_TOKEN: ${{ secrets.ORG_ADMIN_TOKEN }}
           OSS: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
+          AUTOMATIC: ${{ vars.PAIRED_LANDING_ENABLED == 'true' }}
           # refs/heads/gh-readonly-queue/main/pr-<number>-<sha>
           QUEUE_REF: ${{ github.event.merge_group.head_ref }}
         run: |
@@ -40,8 +45,8 @@ jobs:
           if [ -n "$QUEUE_REF" ]; then
             PR=${QUEUE_REF##*/pr-}; PR=${PR%%-*}
           fi
-          read -r HEAD_REPO BRANCH AUTHOR < <(gh api "repos/$OSS/pulls/$PR" \
-            --jq '"\(.head.repo.full_name // "-") \(.head.ref) \(.user.login)"')
+          read -r HEAD_REPO BRANCH AUTHOR HEAD_SHA BASE CREATED < <(gh api "repos/$OSS/pulls/$PR" \
+            --jq '"\(.head.repo.full_name // "-") \(.head.ref) \(.user.login) \(.head.sha) \(.base.ref) \(.created_at)"')
 
           # A fork branch is not a paired branch. Dependabot-triggered runs get no ORG_ADMIN_TOKEN.
           if [ "$HEAD_REPO" != "$OSS" ] || [ "$AUTHOR" = "dependabot[bot]" ]; then
@@ -50,15 +55,18 @@ jobs:
           fi
 
           ENT=openobserve/o2-enterprise
-          # PR metadata survives branch deletion and squash merges. The newest same-repo PR wins.
-          STATE=$(GH_TOKEN="$ENT_TOKEN" gh pr list --repo "$ENT" --head "$BRANCH" --state all -L 100 \
-            --json state,headRefName,headRepository,createdAt |
-            jq -r --arg b "$BRANCH" --arg r "$ENT" \
-              '[.[] | select(.headRefName == $b and .headRepository.nameWithOwner == $r)]
-               | sort_by(.createdAt) | last | .state // "NONE"')
-
-          if [ "$STATE" = "OPEN" ]; then
-            echo "::error::The sister o2-enterprise PR for '$BRANCH' is open. Merge it first, then re-run this job."
-            exit 1
+          # Use the same lookup to decide the gate and to remember the pairing on this head.
+          PRS=$(GH_TOKEN="$ENT_TOKEN" gh pr list --repo "$ENT" --head "$BRANCH" --state all -L 100 \
+            --json state,headRefName,headRepository,createdAt,closedAt,baseRefName)
+          export BRANCH CREATED
+          PAIRED=$(gh api "repos/$OSS/commits/$HEAD_SHA/status?per_page=100" --jq 'any(.statuses[]; .context == "paired-landing")')
+          if [ "$AUTOMATIC" = true ] && [ "$BASE" = main ] && [ "$PAIRED" = false ]; then
+            DETECTED=$(node .github/scripts/paired-queue.cjs detect <<<"$PRS")
+            if [ "$DETECTED" = true ]; then
+              gh api -X POST "repos/$OSS/statuses/$HEAD_SHA" --silent \
+                -f state=success -f context=paired-landing -f description="Require cross-build on this queue candidate"
+              PAIRED=true
+            fi
           fi
-          echo "Sister o2-enterprise PR: $STATE. Nothing to wait for."
+          export PAIRED
+          node .github/scripts/paired-queue.cjs sister <<<"$PRS"
