@@ -100,6 +100,7 @@
     "browser": "chrome",
     "run_files": [
       "custom-charts.spec.js",
+      "dashboard-config-gauge.spec.js",
       "dashboard-config-alert-list.spec.js",
       "dashboard-config-hostmap.spec.js",
       "dashboard-custom-chart-context.spec.js",

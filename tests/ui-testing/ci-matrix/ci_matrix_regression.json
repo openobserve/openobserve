@@ -129,6 +129,8 @@
     "run_files": [
       "dashboard-regression.spec.js",
       "dashboard-2188-gauge-edit-layout.spec.js",
+      "dashboard-4381-gauge-display.spec.js",
+      "dashboard-17942-gauge-dial-menu.spec.js",
       "dashboard-cache-browser-refresh.spec.js",
       "dashboard-save-validation-message-11283.spec.js",
       "dashboard-16387-unknown-state-timeline-display.spec.js",

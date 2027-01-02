@@ -16,6 +16,8 @@ import {
   TRELLIS_Y_AXIS_STREAM,
   LOGS_PANEL_STREAM,
   logsPanelStarterSql,
+  ingestionForGauge,
+  GAUGE_STREAM,
 } from "./dashIngestion.js";
 import testLogger from '../../utils/test-logger.js';
 
@@ -335,6 +337,30 @@ export async function setupGaugePanelWithConfig(page, pm, dashboardName, panelNa
   testLogger.info("Gauge panel with config ready", { dashboardName, panelName });
 }
 
+/** Gauge over max(valueField), one dial per service or a single dial when groupBy is null; config sidebar opened. */
+export async function setupGaugeDialsPanelWithConfig(page, pm, dashboardName, {
+  panelName = "Test Panel",
+  valueField = "load",
+  groupBy = "service",
+} = {}) {
+  await ingestionForGauge(page);
+  await setupTestDashboard(page, pm, dashboardName);
+  await pm.dashboardCreate.addPanel();
+  await pm.chartTypeSelector.selectChartType("gauge");
+  await pm.chartTypeSelector.selectStreamType("logs");
+  await pm.chartTypeSelector.selectStream(GAUGE_STREAM);
+  // The editor opens as a bar, and its histogram(_timestamp) X would draw one dial per time bucket.
+  await pm.chartTypeSelector.removeFieldIfPresent("x_axis_1", "x");
+  await pm.chartTypeSelector.removeField("y_axis_1", "y");
+  if (groupBy) await pm.chartTypeSelector.searchAndAddField(groupBy, "x");
+  await pm.chartTypeSelector.searchAndAddField(valueField, "y");
+  await pm.chartTypeSelector.configureYAxisFunction("y_axis_1", "max");
+  await pm.dashboardPanelActions.addPanelName(panelName);
+  await pm.dashboardPanelActions.applyDashboardBtn();
+  await pm.dashboardPanelConfigs.openConfigPanel();
+  testLogger.info("Gauge dials panel with config ready", { dashboardName, panelName, valueField, groupBy });
+}
+
 /** Bar gauge chart panel — config sidebar opened and ready. */
 export async function setupBarGaugePanelWithConfig(page, pm, dashboardName, panelName = "Test Panel") {
   await buildPanel(page, pm, dashboardName, { chartType: "bar-gauge", panelName });
@@ -651,8 +677,8 @@ export async function setupPromQLPanelWithConfig(page, pm, dashboardName, panelN
  * PromQL panel of any chart type and query — config sidebar opened and ready.
  * Caller's test.beforeAll must call ensureMetricsIngested().
  */
-export async function setupPromQLChartWithConfig(page, pm, dashboardName, { chartType, query, panelName = "Test Panel" }) {
-  await buildPromQLPanel(page, pm, dashboardName, { chartType, query, panelName });
+export async function setupPromQLChartWithConfig(page, pm, dashboardName, { chartType, query, panelName = "Test Panel", stream }) {
+  await buildPromQLPanel(page, pm, dashboardName, { chartType, query, panelName, stream });
   await pm.dashboardPanelConfigs.openConfigPanel();
   testLogger.info("PromQL panel with config ready", { chartType, query, dashboardName, panelName });
 }

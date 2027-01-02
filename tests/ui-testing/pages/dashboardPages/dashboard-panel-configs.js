@@ -162,6 +162,9 @@ export default class DashboardPanelConfigs {
     this.gaugeMinField = this.gaugeMin.locator('[data-test$="-field"]');
     this.gaugeMaxField = this.gaugeMax.locator('[data-test$="-field"]');
     this.gaugeRangeMode = page.locator('[data-test="dashboard-config-gauge-range-mode"]');
+    this.gaugeRangeModeTrigger = page.locator('[data-test="dashboard-config-gauge-range-mode-trigger"]');
+    this.gaugeMaxError = page.locator('[data-test="dashboard-config-gauge-max-error"]');
+    this.gaugeEndLabels = page.locator('[data-test="dashboard-config-gauge-end-labels"]');
     this.gaugeStyle = page.locator('[data-test="dashboard-config-gauge_style"]');
 
     //Bar gauge locators
@@ -1490,6 +1493,10 @@ export default class DashboardPanelConfigs {
   async selectGuageMax(max) {
     await this.gaugeMax.waitFor({ state: "visible" });
     await this.gaugeMax.locator('[data-test$="-field"]').fill(max);
+  }
+
+  async selectGaugeRangeMode(label) {
+    await this.selectConfigOption("dashboard-config-gauge-range-mode", label);
   }
 
   //Bar gauge configs

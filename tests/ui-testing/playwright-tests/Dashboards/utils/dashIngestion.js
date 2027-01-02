@@ -473,5 +473,27 @@ export const ingestionForMapMetric = async (page, metricName) => {
   testLogger.info("Map metric ingested", { metricName, records: records.length });
 };
 
+export const GAUGE_STREAM = "e2e_gauge_dials";
+// `delta` goes negative on one service, so an auto range has to start below 0.
+export const GAUGE_SERVICES = [
+  { service: "api", load: 40, delta: -20 },
+  { service: "db", load: 90, delta: 60 },
+  { service: "web", load: 150, delta: 150 },
+];
+
+/** Seeds one constant reading per service, so max() stays the same however often tests re-seed the stream. */
+export const ingestionForGauge = async (page, streamName = GAUGE_STREAM) => {
+  const nowUs = Date.now() * 1000;
+  const records = GAUGE_SERVICES.map((row, i) => ({ ...row, _timestamp: nowUs - i * 1_000_000 }));
+
+  const fetchResponse = await postWithRetry(page, streamName, records, "Gauge ingestion");
+  if (!fetchResponse.ok) {
+    const body = await fetchResponse.text().catch(() => "");
+    throw new Error(`HTTP error! status: ${fetchResponse.status}, response: ${body.slice(0, 200)}`);
+  }
+  testLogger.info("Gauge data ingested", { streamName, records: records.length });
+  return await fetchResponse.json();
+};
+
 // Export only the required functions
 export { ingestionForMaps, ingestionForDashboardChartJson, ingestionForSankey, getAuthToken, removeUTFCharacters };
