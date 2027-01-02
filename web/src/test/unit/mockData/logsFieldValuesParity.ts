@@ -78,7 +78,7 @@ export const LOGS_FIELD_VALUES_PARITY = {
       stream_name: "s2",
       stream_type: "logs",
       use_cache: true,
-      sql: "U0VMRUNUICogRlJPTSAiczIi",
+      sql: "U0VMRUNUICogRlJPTSAiczIiIFdIRVJFIG1ldGhvZCA9ICdHRVQn",
     },
   ],
   quickMulti: [

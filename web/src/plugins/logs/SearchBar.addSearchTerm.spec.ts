@@ -698,6 +698,29 @@ describe("SearchBar — adding a filter term to the query", () => {
       ).toBe(`SELECT * FROM "a" UNION ALL SELECT * FROM "b"`);
     });
 
+    it("removes it from every UNION ALL BY NAME branch and keeps BY NAME and other conditions", async () => {
+      expect(
+        await removeField(
+          `SELECT * FROM "app" WHERE level = 'error' UNION ALL BY NAME SELECT * FROM "app2" WHERE code = 1 AND level = 'error'`,
+          "level",
+        ),
+      ).toBe(`SELECT * FROM "app" UNION ALL BY NAME SELECT * FROM "app2" WHERE code = 1`);
+    });
+
+    it("removes it from a later UNION ALL BY NAME branch when the first has no WHERE", async () => {
+      expect(
+        await removeField(
+          `SELECT * FROM "app" UNION ALL BY NAME SELECT * FROM "app2" WHERE level = 'warn'`,
+          "level",
+        ),
+      ).toBe(`SELECT * FROM "app" UNION ALL BY NAME SELECT * FROM "app2"`);
+    });
+
+    it("leaves a UNION ALL BY NAME query without a WHERE as typed", async () => {
+      const query = `select * from "app" union all by name select * from "app2"`;
+      expect(await removeField(query, "level")).toBe(query);
+    });
+
     it("leaves a query without a WHERE as typed", async () => {
       const query = `select * from "a" union all select * from "b"`;
       expect(await removeField(query, "level")).toBe(query);
