@@ -737,6 +737,8 @@ export class ServiceGraphPage {
 
   /** Resource tabs are generated per OTEL workload, so the set varies by data. */
   async getSidePanelTabIds() {
+    // The row shows a skeleton until workload discovery settles, then renders every tab at once.
+    await expect(this.page.locator(this.nodePanelTabs)).toBeVisible({ timeout: 30000 });
     return await this.page
       .locator(this.nodePanelTabPrefix)
       .evaluateAll((nodes) =>
