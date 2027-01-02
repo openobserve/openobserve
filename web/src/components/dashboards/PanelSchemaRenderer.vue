@@ -17,11 +17,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <!-- eslint-disable-next-line vuejs-accessibility/mouse-events-have-key-events, vuejs-accessibility/no-static-element-interactions -- hover tracking for the pointer-placed popups; the panel's Data view shows the values from the keyboard -->
   <div
+    ref="panelRootRef"
     class="h-full w-full"
+    :class="
+      legendTable.visible.value && ['flex', legendTable.beside.value ? 'flex-row' : 'flex-col']
+    "
     @mouseleave="hidePopupsAndOverlays"
     @mouseenter="showPopupsAndOverlays"
   >
-    <div class="relative h-full" ref="chartPanelRef" :class="chartPanelClass">
+    <div
+      class="relative"
+      ref="chartPanelRef"
+      :class="[chartPanelClass, legendTable.visible.value ? 'min-h-0 min-w-0 flex-1' : 'h-full']"
+    >
       <div
         v-if="(!errorDetail?.message || showsCustomChartError) && !isAwaitingFirstLoad"
         v-show="!errorDetail?.message"
@@ -445,6 +453,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </AlertContextMenu>
     </div>
 
+    <div
+      v-if="legendTable.visible.value"
+      class="shrink-0 overflow-hidden"
+      :class="
+        legendTable.beside.value
+          ? 'border-border-default h-full border-s'
+          : 'border-border-default h-2/5 border-t'
+      "
+      :style="legendTable.boxStyle.value"
+    >
+      <PanelLegendTable
+        :rows="legendTable.rows.value"
+        :value-keys="legendTable.valueKeys.value"
+        :value-width="legendTable.valueWidth.value"
+        :name-min-width="legendTable.nameMinWidth.value"
+        :pin-names="legendTable.pinNames.value"
+        :hidden-names="legendTable.hiddenNames.value"
+        :active-name="legendTable.activeName.value"
+        @toggle="legendTable.toggle"
+        @hover="legendTable.hover"
+      />
+    </div>
+
     <!-- Cell explorer drawer -->
     <ODrawer
       v-model:open="cellDrawer.open"
@@ -501,6 +532,8 @@ import { usePanelTitle } from "@/composables/dashboard/usePanelTitle";
 import { usePanelDataLoader } from "@/composables/dashboard/usePanelDataLoader";
 import { convertPanelData } from "@/utils/dashboard/convertPanelData";
 import { isTrellisActive } from "@/utils/dashboard/chartTypeGroups";
+import { withoutChartLegend } from "@/utils/dashboard/legendTable";
+import { usePanelLegendTable } from "@/composables/dashboard/usePanelLegendTable";
 import {
   CustomChartSkippedError,
   panelRefreshEpoch,
@@ -599,6 +632,8 @@ const PromQLTableChart = defineAsyncComponent(() => {
   return import("@/components/dashboards/panels/PromQLTableChart.vue");
 });
 
+const PanelLegendTable = defineAsyncComponent(() => import("./panels/PanelLegendTable.vue"));
+
 const GeoMapRenderer = defineAsyncComponent(() => {
   return import("@/components/dashboards/panels/GeoMapRenderer.vue");
 });
@@ -670,6 +705,7 @@ export default defineComponent({
     AlertContextMenu,
     TableRenderer,
     PromQLTableChart,
+    PanelLegendTable,
     GeoMapRenderer,
     MapsRenderer,
     HTMLRenderer,
@@ -1579,6 +1615,7 @@ export default defineComponent({
       }
     };
     const onChartFinished = () => {
+      legendTable.syncWithChart();
       if (!exemplarMarkers.value.length) return;
       readExemplarQueryColors();
       exemplarInteraction.onFinished();
@@ -1670,6 +1707,15 @@ export default defineComponent({
     // hovered series state
     // used to show tooltip axis for all charts
     const hoveredSeriesState: any = inject("hoveredSeriesState", null);
+
+    const panelRootRef = ref<HTMLElement | null>(null);
+    const legendTable = usePanelLegendTable({
+      panelSchema: filteredPanelSchema,
+      panelData,
+      hasData: () => noData.value !== "No Data" && !errorDetail.value?.message,
+      chart: () => chartRendererRef.value?.chart,
+      hoveredSeriesState,
+    });
 
     const validatePanelData = computed(() => {
       const errors: any = [];
@@ -1840,7 +1886,7 @@ export default defineComponent({
         const inputs = conversionInputs();
         try {
           const result = await convertPanelData(
-            filteredPanelSchema.value,
+            withoutChartLegend(filteredPanelSchema.value),
             filteredData.value,
             store,
             chartPanelRef,
@@ -2278,6 +2324,7 @@ export default defineComponent({
       if (panelSchema.value?.type === "custom_chart") return;
       if (chartPanelRef.value) {
         markersPlotWidth.value = chartPanelRef.value.clientWidth;
+        legendTable.panelWidth.value = panelRootRef.value?.clientWidth ?? 0;
         await nextTick();
         await convertPanelDataCommon();
       }
@@ -2290,6 +2337,7 @@ export default defineComponent({
     onMounted(() => {
       if (chartPanelRef.value) {
         markersPlotWidth.value = chartPanelRef.value.clientWidth;
+        legendTable.panelWidth.value = panelRootRef.value?.clientWidth ?? 0;
         resizeObserver = new ResizeObserver(() => {
           // Debounce the resize handler to prevent "ResizeObserver loop" errors
           // This error occurs when the callback takes longer than one animation frame
@@ -3341,6 +3389,8 @@ export default defineComponent({
       store,
       textPanelVariablesData,
       chartPanelRef,
+      panelRootRef,
+      legendTable,
       chartRendererRef,
       data,
       filteredData,

@@ -143,8 +143,22 @@ pub async fn run(tx: mpsc::Sender<DumpJob>) -> Result<(), anyhow::Error> {
             }
 
             // the dump removes live rows the sealing merge still reads
-            let (compact_offset, _) =
-                db::compact::files::get_offset(&org_id, stream_type, &stream_name).await;
+            let compact_offset = match db::compact::files::get_offset(
+                &org_id,
+                stream_type,
+                &stream_name,
+            )
+            .await
+            {
+                Ok((offset, _)) => offset,
+                Err(e) => {
+                    log::error!(
+                        "[COMPACTOR] dump job [{stream}] can't read merge offset, retry later: {e}"
+                    );
+                    need_release_ids.push(*job_id);
+                    continue;
+                }
+            };
             if !is_day_sealed(*offset, compact_offset) {
                 need_release_ids.push(*job_id);
                 continue;

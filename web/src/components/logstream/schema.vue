@@ -382,9 +382,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                 :alt="t('logStream.envQuickModeMsg')"
                                 class="h-5 w-5"
                               />
-                              <OTooltip class="w-50 text-xs">
-                                {{ t("logStream.envQuickModeMsg") }}
-                              </OTooltip>
+                              <OTooltip
+                                :content="t('logStream.envQuickModeMsg')"
+                                class="w-50 text-xs"
+                              />
                             </span>
                           </div>
                         </template>

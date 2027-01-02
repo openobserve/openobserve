@@ -52,11 +52,16 @@ describe("configUtils", () => {
       data: { type, config: { show_legends } },
     });
 
-    it("is true only for pie and donut with the legend shown", () => {
-      expect(shouldShowLegendValues(panel("pie", true))).toBe(true);
-      expect(shouldShowLegendValues(panel("donut", true))).toBe(true);
-      expect(shouldShowLegendValues(panel("pie", false))).toBe(false);
-      expect(shouldShowLegendValues(panel("bar", true))).toBe(false);
+    it.each(["pie", "donut", "line", "area", "area-stacked", "bar", "stacked"])(
+      "follows the legend switch for %s",
+      (type) => {
+        expect(shouldShowLegendValues(panel(type, true))).toBe(true);
+        expect(shouldShowLegendValues(panel(type, false))).toBe(false);
+      },
+    );
+
+    it.each(["h-bar", "scatter", "table", "metric"])("is false for %s", (type) => {
+      expect(shouldShowLegendValues(panel(type, true))).toBe(false);
     });
   });
 

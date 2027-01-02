@@ -30,7 +30,7 @@ use crate::{
 
 pub const INGEST_REJECTION_KEY_PREFIX: &str = "/ingest_rejection/";
 
-// NatsDb fetches stream info per call and lists the bucket on a miss, so this path keeps a store.
+// NatsDb fetches stream info per call, so this path keeps a store.
 static STORE: OnceCell<kv::Store> = OnceCell::const_new();
 
 /// The org's rejection key operations, so the recording gate can run on a counting fake.

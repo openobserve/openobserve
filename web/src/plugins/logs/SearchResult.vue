@@ -817,7 +817,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @select="
                     addSearchTerm(
                       contextCell.columnId,
-                      toSearchTermValue(contextCell.value),
+                      toSearchTermValue(contextTermValue(contextCell)),
                       'include',
                     )
                   "
@@ -838,7 +838,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @select="
                     addSearchTerm(
                       contextCell.columnId,
-                      toSearchTermValue(contextCell.value),
+                      toSearchTermValue(contextTermValue(contextCell)),
                       'exclude',
                     )
                   "
@@ -3198,6 +3198,10 @@ export default defineComponent({
       return JSON.stringify(value);
     };
 
+    // The timestamp cell shows a formatted date, but the column holds microseconds.
+    const contextTermValue = ({ columnId, value, row }: ContextCell): unknown =>
+      columnId === logsTimestampCol.value ? (row[columnId] ?? value) : value;
+
     // Capture-phase gate on the whole table, so it runs before the cell's own
     // handler. Only data cells offer actions — right-clicking a header or the
     // expanded JSON row (which has its own menu) would otherwise open an empty
@@ -3451,6 +3455,7 @@ export default defineComponent({
       contextCell,
       contextCellIsStreamField,
       toSearchTermValue,
+      contextTermValue,
       handleTableContextMenu,
       handleCellContextMenu,
       onContextMenuOpenChange,

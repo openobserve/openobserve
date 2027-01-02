@@ -70,12 +70,15 @@ const fieldLabel = computed<I18nText>(() => {
     : t("filterBar.chooseField");
 });
 
-const operatorLabel = computed<I18nText | undefined>(() =>
-  condition.value?.field
-    ? (bar?.operatorName(condition.value.operator) ??
-      operatorName(condition.value.operator, props.dialect, t))
-    : undefined,
-);
+const operatorLabel = computed<I18nText | undefined>(() => {
+  const node = condition.value;
+  if (!node?.field) return undefined;
+  // `IS NOT TRUE` keeps rows without the field and `!= true` drops them, so the chip shows which one runs.
+  if (node.isSpelling && (node.operator === "eq" || node.operator === "neq")) {
+    return raw(node.operator === "neq" ? "is not" : "is");
+  }
+  return bar?.operatorName(node.operator) ?? operatorName(node.operator, props.dialect, t);
+});
 
 const valueLabel = computed<I18nText | undefined>(() => {
   const node = condition.value;

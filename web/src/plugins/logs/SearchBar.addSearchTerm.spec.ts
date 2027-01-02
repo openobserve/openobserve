@@ -155,6 +155,17 @@ describe("SearchBar — adding a filter term to the query", () => {
       wrapper.vm.searchObj.data.query = base;
       expect(await addFilterTerm(filter)).toBe(`${base} AND ${qualified}`);
     });
+
+    it("qualifies a field of the second stream with that stream", async () => {
+      const { data } = wrapper.vm.searchObj;
+      data.stream.selectedStreamFields = [
+        { name: "k", streams: ["a", "b"] },
+        { name: "only_b", streams: ["b"] },
+      ];
+      data.query = base;
+      expect(await addFilterTerm("only_b = 'v'")).toBe(`${base} AND "b".only_b = 'v'`);
+      data.stream.selectedStreamFields = [];
+    });
   });
 
   describe("a field whose name ends another field's name", () => {
@@ -477,7 +488,9 @@ describe("SearchBar — adding a filter term to the query", () => {
 
     it("ANDs a second Exclude on the same field", async () => {
       wrapper.vm.searchObj.data.query = "level != 'a'";
-      expect(await cell("level", "b", "exclude")).toBe("(level != 'a' AND level != 'b')");
+      expect(await cell("level", "b", "exclude")).toBe(
+        "((level != 'a' OR level is null) AND (level != 'b' OR level is null))",
+      );
     });
 
     it("does not add a value already picked", async () => {

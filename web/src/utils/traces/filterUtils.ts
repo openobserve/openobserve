@@ -261,17 +261,19 @@ export const dropDanglingConnectors = (query: string): string => {
   return text.trim().replace(/\uE000(\d+)\uE000/g, (_m, index: string) => opaque[Number(index)]);
 };
 
-/** Builds a SQL filter term; only a real null becomes `is null`, the text "null" stays a quoted value. */
+/** Builds a SQL filter term; only a real null becomes `is null`, the text "null" stays a quoted value, and `keepMissing` lets `!=` keep spans without the field. */
 export const buildFilterTerm = (
   field: string,
   value: string | null,
   operator: "=" | "!=" = "=",
+  keepMissing = false,
 ): string => {
   if (value === null) {
     return operator === "=" ? `${field} is null` : `${field} is not null`;
   }
   const escaped = String(value).replace(/'/g, "''");
-  return `${field} ${operator} '${escaped}'`;
+  const term = `${field} ${operator} '${escaped}'`;
+  return operator === "=" || !keepMissing ? term : `(${term} or ${field} is null)`;
 };
 
 /** Splits `query` on a top-level `and`/`or`, skipping quoted text, comments and parenthesised groups. */
@@ -373,5 +375,8 @@ const parseSimpleCondition = (
 const conditionKey = (condition: string): string => {
   const cond = parseSimpleCondition(condition);
   if (cond) return `${cond.field} ${cond.operator} ${cond.value}`;
+  // An exclusion that keeps spans without the field is compared by its value, whose case and spaces count.
+  const [, exclusion] = /^\(([\s\S]+) or \S+ is null\)$/i.exec(condition.trim()) ?? [];
+  if (exclusion && parseSimpleCondition(exclusion)) return `${conditionKey(exclusion)} or null`;
   return condition.trim().replace(/\s+/g, " ").toLowerCase();
 };

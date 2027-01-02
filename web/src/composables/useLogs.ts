@@ -432,11 +432,6 @@ const useLogs = (t: TranslateFn) => {
   const restoreUrlQueryParams = async (_dashboardPanelData: any = null) => {
     searchObj.shouldIgnoreWatcher = true;
     const queryParams: any = router.currentRoute.value.query;
-    // Allow SQL mode queries without stream param (will be auto-detected from SQL)
-    if (!queryParams.stream && queryParams.sql_mode !== "true") {
-      searchObj.shouldIgnoreWatcher = false;
-      return;
-    }
 
     // A link that names only a stream (Command K) keeps the range in force instead of a NaN one.
     if (queryParams.period || (queryParams.from && queryParams.to)) {
@@ -454,6 +449,13 @@ const useLogs = (t: TranslateFn) => {
         queryParams.to = date.endTime;
       }
       searchObj.data.datetime = date;
+    }
+
+    // Allow SQL mode queries without stream param (will be auto-detected from SQL)
+    if (!queryParams.stream && queryParams.sql_mode !== "true") {
+      if (queryParams.quick_mode) searchObj.meta.quickMode = queryParams.quick_mode !== "false";
+      searchObj.shouldIgnoreWatcher = false;
+      return;
     }
 
     if (queryParams.query) {

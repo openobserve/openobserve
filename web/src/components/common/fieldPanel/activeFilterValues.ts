@@ -51,6 +51,19 @@ const readBlanks = (values: string[], fieldType: string | undefined): string[] =
   return values.map((v) => (v === MISSING_VALUE_KEY ? NULL_CELL_KEY : v));
 };
 
+// `(f != 'v' OR f IS NULL)` is one exclusion that keeps rows without the field, so its null half is no pick.
+const nullKeepingExclusion = (node: WhereNode, fieldOf: FieldOfOperand): WhereNode | null => {
+  const { left, right } = node;
+  if (!left?.left || !right?.left) return null;
+  const op = (side: WhereNode) => String(side.operator ?? "").toUpperCase();
+  const isExclusion = (side: WhereNode) => op(side) === "!=" || op(side) === "<>";
+  const isNull = (side: WhereNode) => op(side) === "IS" && side.right?.type === "null";
+  const field = fieldOf(left.left);
+  if (field === null || field !== fieldOf(right.left)) return null;
+  if (isExclusion(left) && isNull(right)) return left;
+  return isExclusion(right) && isNull(left) ? right : null;
+};
+
 /**
  * Walks a parsed WHERE tree and lists the values each field is filtered to (`=`, `IS NULL`, `IS TRUE`) or away from (`!=`, `<>`, `IS NOT NULL`, `IS NOT TRUE`).
  * With `fieldType`, a null or '' result cell's exact pick is read apart from the missing-value row.
@@ -66,6 +79,8 @@ export const collectActiveValues = (
     if (!node) return;
     const op = String(node.operator ?? "").toUpperCase();
     if (op === "AND" || op === "OR") {
+      const exclusion = op === "OR" ? nullKeepingExclusion(node, fieldOf) : null;
+      if (exclusion) return walk(exclusion);
       walk(node.left);
       walk(node.right);
       return;

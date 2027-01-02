@@ -36,6 +36,19 @@ describe("nvidia_gpu.dashboard.json", () => {
     }
   });
 
+  it("keeps GPUs of different nodes apart and filters every panel by the node picker", () => {
+    expect(doc.variables.list.map((v: any) => v.name)).toEqual(["hostname"]);
+    const queries = panels.flatMap((p) => p.queries.map((q: any) => ({ type: p.type, ...q })));
+    for (const q of queries) expect(q.query).toContain("$hostname");
+    const trends = queries.filter((q) => q.type === "line");
+    expect(trends).toHaveLength(8);
+    for (const q of trends) expect(q.query).toContain("by (hostname, gpu)");
+  });
+
+  it("carries joins on every query, which the Kubernetes operator requires", () => {
+    for (const q of panels.flatMap((p) => p.queries)) expect(q.joins).toEqual([]);
+  });
+
   it("ships no custom-code panels (auto-imported without review)", () => {
     expect(panels.filter((p) => p.type === "custom_chart")).toEqual([]);
   });

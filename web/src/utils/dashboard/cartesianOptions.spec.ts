@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it, vi } from "vitest";
+import { tooltipText } from "@/test/unit/helpers/tooltipText";
 import { convertPanelData } from "./convertPanelData";
 import { convertMultiSQLData } from "./convertSQLData";
 import { convertPromQLData } from "./convertPromQLData";
@@ -294,7 +295,7 @@ describe("tooltip_mode", () => {
   it("single uses an item tooltip whose formatter takes one row", async () => {
     const options = await viaPanel(panel({ tooltip_mode: "single" }), data());
     expect(options.tooltip.trigger).toBe("item");
-    expect(options.tooltip.formatter(timePoint("api", 7))).toContain("api : ");
+    expect(tooltipText(options.tooltip.formatter(timePoint("api", 7)))).toContain("api : ");
   });
 
   it("single gives line series invisible hover targets and keeps the legend markers", async () => {
@@ -331,7 +332,7 @@ describe("tooltip_mode", () => {
 
 describe("tooltip_sort", () => {
   const rows = (options: any, points: any[]) =>
-    String(options.tooltip.formatter(points))
+    tooltipText(options.tooltip.formatter(points))
       .split("<br/>")
       .slice(1)
       .map((row) => row.trim().split(" : ")[0]);
@@ -626,8 +627,8 @@ describe("stack_mode percent", () => {
         value: yOf(api.data[0]),
       },
     ]);
-    expect(html).toContain("75%");
-    expect(html).toContain("300");
+    expect(tooltipText(html)).toContain("75%");
+    expect(tooltipText(html)).toContain("300");
   });
 
   it("SQL area-stacked over time and PromQL area-stacked", async () => {
@@ -885,7 +886,7 @@ describe("scatter size and color fields", () => {
         value: series[0].data[1],
       },
     ]);
-    expect(html).toContain("900");
+    expect(tooltipText(html)).toContain("900");
   });
 });
 
@@ -914,8 +915,8 @@ describe("series override styles", () => {
     );
     expect(named(options, "web").data.map(yOf)).toEqual([-40, -50, -60]);
     const html = options.tooltip.formatter([timePoint("web", -60)]);
-    expect(html).toContain("60");
-    expect(html).not.toContain("-60");
+    expect(tooltipText(html)).toContain("60");
+    expect(tooltipText(html)).not.toContain("-60");
     expect(options.yAxis.axisLabel.formatter(-50)).toBe(options.yAxis.axisLabel.formatter(50));
   });
 
@@ -931,8 +932,8 @@ describe("series override styles", () => {
     const right = sql.yAxis[named(sql, "web").yAxisIndex];
     expect(right.axisLabel.formatter(-199680)).toBe("195KB");
     const html = sql.tooltip.formatter([timePoint("web", -199680)]);
-    expect(html).toContain("195KB");
-    expect(html).not.toContain("-195");
+    expect(tooltipText(html)).toContain("195KB");
+    expect(tooltipText(html)).not.toContain("-195");
 
     const prom = await viaPanel(
       promPanel("line", {

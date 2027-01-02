@@ -389,6 +389,13 @@ describe("SearchResult Component", () => {
       expect(wrapper.vm.searchObj.data.stream.addToFilter).toBe(expression);
     });
 
+    it("filters a timestamp cell by its stored value, not the date it shows", () => {
+      const row = { _timestamp: 1798585725030943 };
+      const shown = { columnId: "_timestamp", value: "2026-12-30 04:38:45.030", row };
+      expect(wrapper.vm.contextTermValue(shown)).toBe(1798585725030943);
+      expect(wrapper.vm.contextTermValue({ columnId: "level", value: "info", row })).toBe("info");
+    });
+
     it("joins a row Include to the field's picked values", () => {
       wrapper.vm.searchObj.meta.sqlMode = false;
       wrapper.vm.searchObj.data.stream.selectedStream = ["logs"];

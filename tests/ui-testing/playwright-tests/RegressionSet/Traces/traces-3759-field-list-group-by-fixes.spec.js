@@ -100,11 +100,11 @@ test.describe("Traces field list, Scope and Group by fixes (ENT#3759)", () => {
     async () => {
       await fl.groupBy(stream, "service_name");
       await fl.includeOrExcludeGroup("cart", "exclude-term");
-      await fl.expectCondition("service_name!='cart'");
+      await fl.expectCondition("(service_name!='cart' or service_name is null)");
       await fl.includeOrExcludeGroup("mail", "exclude-term");
       await fl.expectCondition(
         expect.stringMatching(
-          /^\(?service_name!='cart' and service_name!='mail'\)?$/,
+          /^\(?\(service_name!='cart' or service_name is null\) and \(service_name!='mail' or service_name is null\)\)?$/,
         ),
       );
       await fl.run();
@@ -240,7 +240,7 @@ test.describe("Traces field list, Scope and Group by fixes (ENT#3759)", () => {
         pm.tracesPage.getGroupsMenuItem("exclude-term"),
       ).toBeFocused();
       await page.keyboard.press("Enter");
-      await fl.expectCondition("service_name!='cart'");
+      await fl.expectCondition("(service_name!='cart' or service_name is null)");
       await expect(pm.tracesPage.getGroupByValue()).toContainText(
         "Grouped by service_name",
       );
@@ -364,7 +364,7 @@ test.describe("Traces field list, Scope and Group by fixes (ENT#3759)", () => {
       await fl.run();
       await fl.expectSpansFound(SEEDED.emptyCustomer);
       await fl.cellAction("customer", "", "exclude");
-      await fl.expectCondition("customer!=''");
+      await fl.expectCondition("(customer!='' or customer is null)");
     },
   );
 
@@ -436,7 +436,7 @@ test.describe("Traces field list, Scope and Group by fixes (ENT#3759)", () => {
       await fl.includeOrExcludeGroup("cart", "include-term");
       await fl.expectCondition("service_name='cart'");
       await fl.includeOrExcludeGroup("cart", "exclude-term");
-      await fl.expectCondition("service_name!='cart'");
+      await fl.expectCondition("(service_name!='cart' or service_name is null)");
     },
   );
 });

@@ -5,6 +5,7 @@ const {
 } = require("../utils/enhanced-baseFixtures.js");
 import PageManager from "../../pages/page-manager";
 import { ingestion } from "./utils/dashIngestion.js";
+import { SERIES_LEGEND_VALUES } from "../../pages/dashboardPages/dashboard-panel-configs.js";
 import { cleanupTestDashboard } from "./utils/dashCreation.js";
 import {
   generateDashboardName,
@@ -143,7 +144,7 @@ test.describe("Pie & Donut legend values — SQL", () => {
     await cleanupTestDashboard(page, pm, dashboardName);
   });
 
-  test("TC-LV-006: control shows only for a pie with legends on — hidden when legends are off or the chart is a bar, kept on return", {
+  test("TC-LV-006: control hides with legends off, offers min, max, mean and last for a bar, and keeps the pie's picks on return", {
     tag: ["@pieLegendValues", "@P1"],
   }, async ({ page }) => {
     const pm = new PageManager(page);
@@ -160,14 +161,31 @@ test.describe("Pie & Donut legend values — SQL", () => {
     await pm.dashboardPanelConfigs.expectLegendValuesVisible(true);
 
     await pm.chartTypeSelector.selectChartType("bar");
-    await pm.dashboardPanelConfigs.expectLegendValuesVisible(false);
-    testLogger.info("Legend values hidden for bar chart");
+    await pm.dashboardPanelConfigs.expectLegendValuesVisible(true, SERIES_LEGEND_VALUES);
+    await pm.dashboardPanelConfigs.expectLegendValuesSelected([], SERIES_LEGEND_VALUES);
+    testLogger.info("Bar chart offers the per-series legend values, none picked");
 
     await pm.chartTypeSelector.selectChartType("pie");
     await pm.dashboardPanelConfigs.expectLegendValuesSelected(["value", "percent"]);
 
     await pm.dashboardPanelActions.applyDashboardBtn();
     await pm.dashboardPanelActions.savePanel();
+    await cleanupTestDashboard(page, pm, dashboardName);
+  });
+
+  test("TC-LV-007: bar with Max and Mean — a legend table lists both per series, in the editor and after save", {
+    tag: ["@pieLegendValues", "@P1"],
+  }, async ({ page }) => {
+    const pm = new PageManager(page);
+    dashboardName = generateDashboardName();
+
+    await setupNamespacePiePanelWithConfig(page, pm, dashboardName, { chartType: "bar" });
+    await pm.dashboardPanelConfigs.setLegendValues(["max", "mean"], SERIES_LEGEND_VALUES);
+    await pm.dashboardPanelConfigs.expectLegendTable(["Name", "Max", "Mean"]);
+
+    await pm.dashboardPanelActions.savePanel();
+    await pm.dashboardPanelConfigs.expectLegendTable(["Name", "Max", "Mean"]);
+
     await cleanupTestDashboard(page, pm, dashboardName);
   });
 });

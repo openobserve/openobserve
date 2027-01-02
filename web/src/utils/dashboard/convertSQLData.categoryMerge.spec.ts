@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
+import { tooltipText } from "@/test/unit/helpers/tooltipText";
 import { convertMultiSQLData } from "./convertSQLData";
 
 const store = {
@@ -192,8 +193,8 @@ describe("multi-query category merge", () => {
       }));
     const html = options.tooltip.formatter(params);
     // Both queries break down into x and y, so query 2 names its series and its total after itself.
-    expect(html).toContain("<strong>Total : 3.00</strong>");
-    expect(html).toContain("<strong>Total (Query 2) : 30.00</strong>");
+    expect(tooltipText(html)).toContain("<strong>Total : 3.00</strong>");
+    expect(tooltipText(html)).toContain("<strong>Total (Query 2) : 30.00</strong>");
   });
 
   it("bar: keeps query 1's ORDER BY order and appends query 2's new categories", async () => {

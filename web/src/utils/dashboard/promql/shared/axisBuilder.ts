@@ -21,6 +21,7 @@ import { escapeHtml } from "@/utils/html";
 import { absValue, createSeriesOverrideLookup } from "../../seriesOverrides";
 import { sortTooltipParams } from "../../tooltipSort";
 import { stackTotalRows } from "../../stackTotals";
+import { tooltipRow } from "../../tooltipRow";
 import { TOOLTIP_SCROLL_STYLE } from "./types";
 
 /**
@@ -105,7 +106,6 @@ export function buildTooltip(
       params.forEach((param: any) => {
         const name = param[seriesKey];
         if (name) {
-          const marker = param.marker || "";
           const override = seriesOverrides.get(name);
           const point = param.value?.[1] ?? param.value;
           const value = override?.style?.transform === "negative_y" ? absValue(point) : point;
@@ -121,8 +121,14 @@ export function buildTooltip(
           );
           const label = override?.displayName ?? name;
 
-          const row = `${marker} ${escapeHtml(label)}: ${escapeHtml(formattedValue)}`;
-          tooltipItems.push(name === hoveredName ? `<strong>${row}</strong>` : row);
+          tooltipItems.push(
+            tooltipRow({
+              marker: param.marker,
+              name: label,
+              value: formattedValue,
+              strong: name === hoveredName,
+            }),
+          );
         }
       });
 
