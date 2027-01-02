@@ -10812,7 +10812,6 @@
     "explore": "Verkennen",
     "agent": {
       "askOff": {
-        "budget": "De AI-credits voor deze maand zijn op, dus {product} kan niet antwoorden",
         "oss": "@:{'brand.autobot'} maakt deel uit van OpenObserve Enterprise. Deze open source-build heeft geen @:{'brand.autobot'} en geen incidenten.",
         "not_entitled": "{product} maakt geen deel uit van dit plan",
         "not_configured": "{product} is nog niet ingesteld voor deze organisatie",
@@ -10820,6 +10819,7 @@
         "no_permission": "Je rol kan {product} niet gebruiken"
       },
       "admins": "Beheerders: {names}",
+      "askAdminOf": "Vraag een beheerder van {org}",
       "firstRun": {
         "title": "Nog geen gegevens · verstuur je eerste logs, metrieken of traces"
       },

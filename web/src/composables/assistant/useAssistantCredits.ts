@@ -64,6 +64,8 @@ export function useAssistantCredits(
   const canManage = computed(() =>
     overage.value ? overage.value.organization.can_manage === true : isAdmin(),
   );
+  // A link named by the billing status waits for it, so its name never changes under the reader.
+  const billingKnown = computed(() => !overageResult.value?.isLoading);
   const refusal = computed<CreditRefusalContext>(() => ({
     canManage: overage.value?.organization.can_manage,
     billingStatus: overage.value?.billing_status,
@@ -75,6 +77,7 @@ export function useAssistantCredits(
     overage,
     status,
     canManage,
+    billingKnown,
     refusal,
     retry() {
       void usageResult.value?.refetch();

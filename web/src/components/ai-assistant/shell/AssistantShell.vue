@@ -709,6 +709,7 @@ import AssistantTurnOutcome, {
   outcomeActionOf,
   type OutcomeAction,
 } from "@/components/ai-assistant/turn/AssistantTurnOutcome.vue";
+import { creditsRequestText } from "@/components/ai-assistant/turn/creditsRefusal";
 import AssistantNewChatBelow from "@/components/ai-assistant/welcome/AssistantNewChatBelow.vue";
 import AssistantWelcome from "@/components/ai-assistant/welcome/AssistantWelcome.vue";
 import {
@@ -786,7 +787,7 @@ import { refreshSession } from "@/services/http";
 import type { ChatMessage, TurnOutcomeRecord } from "@/ts/interfaces/chat";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { copyToClipboard } from "@/utils/clipboard";
-import { formatCount, formatOrgIsoDay, formatOrgTime } from "@/utils/formatters";
+import { formatOrgTime } from "@/utils/formatters";
 
 import AssistantModeButtons from "./AssistantModeButtons.vue";
 import { flyIntoTab, MINIMISED_TAB_SELECTOR } from "./minimiseMotion";
@@ -1560,17 +1561,8 @@ function onOutcomeAction(sid: string, action: OutcomeAction, outcome: TurnOutcom
   }
 }
 
-// What an account manager needs to add credits: the org, its count when known, and the day.
 function copyCreditRequest(): void {
-  const usage = credits.usage.value;
-  const params = { org: raw(org.value), date: raw(formatOrgIsoDay(Date.now())) };
-  const text = usage
-    ? t("assistant.credits.copyRequest", {
-        ...params,
-        used: raw(formatCount(usage.credits_used)),
-        limit: raw(formatCount(usage.credits_limit)),
-      })
-    : t("assistant.credits.copyRequestNoUsage", params);
+  const text = creditsRequestText(org.value, credits.usage.value, t);
   void copyToClipboard(text, t, { successMessage: t("common.copied") });
 }
 

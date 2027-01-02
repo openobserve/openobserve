@@ -10812,7 +10812,6 @@
     "explore": "Eksploruj",
     "agent": {
       "askOff": {
-        "budget": "Kredyty AI na ten miesiąc zostały wyczerpane, więc {product} nie może odpowiedzieć",
         "oss": "@:{'brand.autobot'} jest częścią OpenObserve Enterprise. Ta kompilacja Open Source nie ma @:{'brand.autobot'} ani incydentów.",
         "not_entitled": "{product} nie jest częścią tego planu",
         "not_configured": "{product} nie jest jeszcze skonfigurowany dla tej organizacji",
@@ -10820,6 +10819,7 @@
         "no_permission": "Twoja rola nie może używać {product}"
       },
       "admins": "Administratorzy: {names}",
+      "askAdminOf": "Zapytaj administratora organizacji {org}",
       "firstRun": {
         "title": "Brak danych · wyślij pierwsze logi, metryki lub trace"
       },

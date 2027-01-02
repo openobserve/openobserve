@@ -10810,7 +10810,6 @@
     "explore": "สำรวจ",
     "agent": {
       "askOff": {
-        "budget": "เครดิต AI ของเดือนนี้ถูกใช้หมดแล้ว ดังนั้น {product} จึงไม่สามารถตอบได้",
         "oss": "@:{'brand.autobot'} เป็นส่วนหนึ่งของ OpenObserve Enterprise บิลด์ Open Source นี้ไม่มี @:{'brand.autobot'} และไม่มีเหตุการณ์ขัดข้อง",
         "not_entitled": "{product} ไม่ได้อยู่ในแพ็กเกจนี้",
         "not_configured": "ยังไม่ได้ตั้งค่า {product} สำหรับองค์กรนี้",
@@ -10818,6 +10817,7 @@
         "no_permission": "บทบาทของคุณไม่สามารถใช้ {product} ได้"
       },
       "admins": "ผู้ดูแลระบบ: {names}",
+      "askAdminOf": "ติดต่อผู้ดูแลระบบของ {org}",
       "firstRun": {
         "title": "ยังไม่มีข้อมูล · ส่งล็อก เมตริก หรือเทรซชุดแรกของคุณ"
       },

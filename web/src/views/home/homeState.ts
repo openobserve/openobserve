@@ -46,9 +46,9 @@ const PERIOD_UNIT_MS: Record<string, number> = {
 /** What Home can offer: the agent, the agent out of credits, no agent here, or the Open Source build. */
 export type AgentHomeState = "loading" | "ai" | "budget" | "noai" | "oss";
 
-/** Why the Ask box is unavailable; null while the agent can answer. */
+/** Why Home draws no Ask box. Used-up credits are not a reason: the box stays and holds Send itself. */
 export type AskOffReason =
-  "budget" | "oss" | "not_entitled" | "not_configured" | "off_for_org" | "no_permission";
+  "oss" | "not_entitled" | "not_configured" | "off_for_org" | "no_permission";
 
 export interface AgentHomeInput {
   gate: GateCode;
@@ -100,9 +100,9 @@ export function agentHomeState(input: AgentHomeInput): AgentHomeState {
 
 export function askOffReason(input: AgentHomeInput): AskOffReason | null {
   const state = agentHomeState(input);
-  if (state === "ai" || state === "loading") return null;
-  if (state === "budget" || state === "oss") return state;
-  return input.gate as Exclude<AskOffReason, "budget" | "oss">;
+  if (state === "oss") return state;
+  if (state !== "noai") return null;
+  return input.gate as Exclude<AskOffReason, "oss">;
 }
 
 /** Where the AI Assistant tab sits; a loading gate keeps it only while the config is unknown, so a known AI-off never shows it. */

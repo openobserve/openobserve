@@ -80,6 +80,7 @@ export type NoticeAction =
   | "showRunning"
   | "retry"
   | "manageUsage"
+  | "copyRequest"
   | "dismissCredits"
   | "undo"
   | "bringDraft"

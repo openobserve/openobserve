@@ -10812,7 +10812,6 @@
     "explore": "Khám phá",
     "agent": {
       "askOff": {
-        "budget": "Tín dụng AI của tháng này đã hết, nên {product} không thể trả lời",
         "oss": "@:{'brand.autobot'} là một phần của OpenObserve Enterprise. Bản dựng Open Source này không có @:{'brand.autobot'} và không có sự cố.",
         "not_entitled": "{product} không thuộc gói này",
         "not_configured": "{product} chưa được thiết lập cho tổ chức này",
@@ -10820,6 +10819,7 @@
         "no_permission": "Vai trò của bạn không thể sử dụng {product}"
       },
       "admins": "Quản trị viên: {names}",
+      "askAdminOf": "Hỏi quản trị viên của {org}",
       "firstRun": {
         "title": "Chưa có dữ liệu · hãy gửi nhật ký, chỉ số hoặc trace đầu tiên của bạn"
       },

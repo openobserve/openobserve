@@ -38,9 +38,13 @@ describe("agentHomeState", () => {
     ).toBe("oss");
   });
 
-  it("says why the Ask box is unavailable", () => {
+  it("says why there is no Ask box, and keeps the box when the credits are used up", () => {
     expect(askOffReason({ ...ent, gate: "available", creditMode: null })).toBeNull();
-    expect(askOffReason({ ...ent, gate: "available", creditMode: "exhausted" })).toBe("budget");
+    expect(askOffReason({ ...ent, gate: "available", creditMode: "exhausted" })).toBeNull();
+    expect(askOffReason({ ...ent, gate: "loading", creditMode: null })).toBeNull();
+    expect(
+      askOffReason({ isEnterprise: false, isCloud: false, gate: "available", creditMode: null }),
+    ).toBe("oss");
     expect(askOffReason({ ...ent, gate: "no_permission", creditMode: null })).toBe("no_permission");
   });
 });

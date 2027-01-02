@@ -10807,7 +10807,6 @@
     "explore": "探索",
     "agent": {
       "askOff": {
-        "budget": "本月 AI 額度已用完，因此 {product} 無法回答",
         "oss": "@:{'brand.autobot'} 是 OpenObserve Enterprise 的一部分。此開放原始碼版本沒有 @:{'brand.autobot'}，也沒有事件功能。",
         "not_entitled": "{product} 不包含在此方案中",
         "not_configured": "此組織尚未設定 {product}",
@@ -10815,6 +10814,7 @@
         "no_permission": "您的角色無法使用 {product}"
       },
       "admins": "管理員：{names}",
+      "askAdminOf": "請詢問 {org} 的管理員",
       "firstRun": {
         "title": "尚無數據 · 送出您的第一批日誌、指標或追蹤"
       },

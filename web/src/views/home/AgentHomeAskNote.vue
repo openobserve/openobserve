@@ -56,8 +56,7 @@ const why = computed<I18nText>(() => t(`home.agent.askOff.${props.reason}`, { pr
 const who = computed<I18nText | null>(() => {
   if (props.reason === "oss") return null;
   const admins = adminEmails(members.data.value);
-  if (admins.length === 0)
-    return t("assistant.askAdmin.anAdminOf", { org: hostOrgName(props.org) });
+  if (admins.length === 0) return t("home.agent.askAdminOf", { org: hostOrgName(props.org) });
   return t("home.agent.admins", { names: raw(admins.slice(0, ADMIN_NAMES_SHOWN).join(", ")) });
 });
 </script>

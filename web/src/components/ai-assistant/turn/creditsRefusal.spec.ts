@@ -15,7 +15,10 @@
 
 import { describe, expect, it } from "vitest";
 
-import { creditsRefusal } from "./creditsRefusal";
+import { gt } from "@/types/i18n";
+import { formatOrgIsoDay } from "@/utils/formatters";
+
+import { creditsRefusal, creditsRequestText } from "./creditsRefusal";
 
 const day = () => "1 Nov";
 const refuse = (ctx: Parameters<typeof creditsRefusal>[3], role: "admin" | "member" = "admin") =>
@@ -84,5 +87,19 @@ describe("creditsRefusal", () => {
       action: "ask_admin",
       payer: "acme-billing",
     });
+  });
+});
+
+describe("creditsRequestText", () => {
+  const usage = { mode: "exhausted" as const, credits_used: 1500, credits_limit: 1500 };
+
+  it("names the org, its count when known, and the day", () => {
+    const today = formatOrgIsoDay(Date.now());
+    expect(creditsRequestText("acme-prod", usage, gt)).toBe(
+      `Please add AI credits for acme-prod: 1,500 of 1,500 included credits used as of ${today}.`,
+    );
+    expect(creditsRequestText("acme-prod", null, gt)).toBe(
+      `Please add AI credits for acme-prod: included credits used up as of ${today}.`,
+    );
   });
 });

@@ -10812,7 +10812,6 @@
     "explore": "探索",
     "agent": {
       "askOff": {
-        "budget": "今月の AI クレジットを使い切ったため、{product} は回答できません",
         "oss": "@:{'brand.autobot'} は OpenObserve Enterprise の一部です。このオープンソースビルドには @:{'brand.autobot'} もインシデントもありません。",
         "not_entitled": "{product} はこのプランに含まれていません",
         "not_configured": "{product} はまだこの組織に設定されていません",
@@ -10820,6 +10819,7 @@
         "no_permission": "あなたのロールでは {product} を使用できません"
       },
       "admins": "管理者: {names}",
+      "askAdminOf": "{org} の管理者に依頼してください",
       "firstRun": {
         "title": "データがまだありません · 最初のログ、メトリクス、トレースを送信しましょう"
       },

@@ -14,7 +14,9 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import type { CreditRefusalContext } from "@/composables/assistant";
-import type { I18nKey } from "@/types/i18n";
+import type { AssistantUsage } from "@/services/assistant";
+import { raw, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n";
+import { formatCount, formatOrgIsoDay } from "@/utils/formatters";
 
 /** One refusal's line and its one action; `params` are raw values the caller formats. */
 export interface CreditsRefusalCopy {
@@ -85,4 +87,20 @@ export function creditsRefusal(
     params,
     action: "manage_usage",
   };
+}
+
+/** What an account manager needs to add credits: the org, its count when known, and the day. */
+export function creditsRequestText(
+  org: string,
+  usage: AssistantUsage | null,
+  t: TranslateFn,
+): I18nText {
+  const params = { org: raw(org), date: raw(formatOrgIsoDay(Date.now())) };
+  return usage
+    ? t("assistant.credits.copyRequest", {
+        ...params,
+        used: raw(formatCount(usage.credits_used)),
+        limit: raw(formatCount(usage.credits_limit)),
+      })
+    : t("assistant.credits.copyRequestNoUsage", params);
 }
