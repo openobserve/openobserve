@@ -221,6 +221,42 @@ describe("backtestWindows", () => {
     expect(ran).toEqual(serverDays);
   });
 
+  it.each([
+    ["2027", []],
+    ["2026", [Date.UTC(2026, 11, 30, 9)]],
+    ["*", [Date.UTC(2026, 11, 30, 9)]],
+    ["2026,2028", [Date.UTC(2026, 11, 30, 9)]],
+    ["2027-2028", []],
+    ["2026/2", [Date.UTC(2026, 11, 30, 9)]],
+    ["*/2", [Date.UTC(2026, 11, 30, 9)]],
+  ])("honors the cron year %s in a December 2026 window", (year, expected) => {
+    const start = Date.UTC(2026, 11, 30);
+    expect(cronCheckTimes(`0 0 9 * * * ${year}`, "UTC", start, start + 86_400_000)).toEqual(
+      expected,
+    );
+  });
+
+  it("reads the cron year in the schedule timezone, not UTC", () => {
+    // 1 Jan 2027 00:00 in Kolkata is still 31 Dec 2026 in UTC.
+    const kolkataStart = Date.UTC(2026, 11, 31);
+    expect(
+      cronCheckTimes("0 0 0 1 1 * 2027", "Asia/Kolkata", kolkataStart, kolkataStart + 86_400_000),
+    ).toEqual([Date.UTC(2026, 11, 31, 18, 30)]);
+    expect(
+      cronCheckTimes("0 0 0 1 1 * 2026", "Asia/Kolkata", kolkataStart, kolkataStart + 86_400_000),
+    ).toEqual([]);
+    // 31 Dec 2026 23:00 in New York is already 1 Jan 2027 in UTC.
+    const newYorkStart = Date.UTC(2027, 0, 1);
+    expect(
+      cronCheckTimes(
+        "0 0 23 31 12 * 2026",
+        "America/New_York",
+        newYorkStart,
+        newYorkStart + 86_400_000,
+      ),
+    ).toEqual([Date.UTC(2027, 0, 1, 4)]);
+  });
+
   it("counts the windows that reach the limit and marks their hours", () => {
     const rows = [
       { zo_sql_key: "2026-11-05T00:10:00", zo_sql_val: 7 },
