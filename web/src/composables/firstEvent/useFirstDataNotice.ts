@@ -16,6 +16,7 @@ import { ref, watch, type InjectionKey, type Ref } from "vue";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { queryClient } from "@/composables/query/queryClient";
+import { EMPTY_LIST_STALE_TIME } from "@/composables/query/cachePolicy";
 import { streamPageQuery, streamProbeQuery, STREAM_PROBE_PAGE } from "@/services/stream.queries";
 import analytics from "@/services/product_analytics";
 import {
@@ -164,9 +165,10 @@ const sinceCreatedRange = (createdAtUs: number): TimeWindowUs | undefined => {
 const userStreamsOfType = async (
   orgId: string,
   type: UserDataStreamType,
+  staleTime = 0,
 ): Promise<ListedStream[] | null> => {
   const total = await queryClient
-    .fetchQuery(streamProbeQuery(orgId, type))
+    .fetchQuery({ ...streamProbeQuery(orgId, type), staleTime })
     .then((r) => r.total)
     .catch(() => null);
   if (total === null) return null;
@@ -212,7 +214,8 @@ export function useFirstDataNotice(
   const probeUserStreams = async (orgId: string): Promise<FirstDataStream[] | null> => {
     const found: FirstDataStream[] = [];
     for (const type of USER_DATA_STREAM_TYPES) {
-      const users = await userStreamsOfType(orgId, type);
+      // Home's overview may have just probed this type; a probe seconds old is still this load's answer
+      const users = await userStreamsOfType(orgId, type, EMPTY_LIST_STALE_TIME);
       if (users === null) return null;
       found.push(...users.map(toFirstDataStream));
     }

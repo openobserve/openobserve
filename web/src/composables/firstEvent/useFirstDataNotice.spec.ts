@@ -27,6 +27,7 @@ import {
   type OrgStreamList,
 } from "./useFirstDataNotice";
 import analytics from "@/services/product_analytics";
+import { streamProbeQuery } from "@/services/stream.queries";
 
 const rows: Record<string, ListedStream[]> = { logs: [], metrics: [], traces: [] };
 const nameList = vi.fn(
@@ -90,6 +91,15 @@ describe("orgHasUserStreams", () => {
     } finally {
       nameList.mockImplementation(real);
     }
+  });
+
+  it("re-reads every type even when a probe was cached a second ago", async () => {
+    await queryClient.fetchQuery(streamProbeQuery(ORG, "logs"));
+    vi.setSystemTime(NOW + 1_000);
+    nameList.mockClear();
+    await expect(orgHasUserStreams(ORG)).resolves.toBe(false);
+    const probed = nameList.mock.calls.filter((c) => c[4] === 1).map((c) => c[1]);
+    expect(probed).toEqual(["logs", "metrics", "traces", "profiles"]);
   });
 });
 
@@ -208,6 +218,19 @@ describe("useFirstDataNotice", () => {
     expect(calls.filter((c) => c[1] === "metrics" && c[4] === 20).map((c) => c[3])).toEqual([
       0, 20,
     ]);
+  });
+
+  it("reuses a probe answer from seconds ago and re-sends one that has aged", async () => {
+    writeFirstDataRecord(ORG, { lastVisit: 1, hadData: false });
+    await queryClient.fetchQuery(streamProbeQuery(ORG, "traces"));
+    vi.setSystemTime(NOW + 15_000);
+    await queryClient.fetchQuery(streamProbeQuery(ORG, "profiles"));
+    vi.setSystemTime(NOW + 20_000);
+    nameList.mockClear();
+    noticeOf();
+    await flushPromises();
+    const probed = nameList.mock.calls.filter((c) => c[4] === 1).map((c) => c[1]);
+    expect(probed).toEqual(["logs", "metrics", "traces"]);
   });
 
   it("sends no flag-off probes while only the bootstrap config is in, then follows the flag-on path", async () => {
