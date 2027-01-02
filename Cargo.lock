@@ -10636,9 +10636,9 @@ dependencies = [
 
 [[package]]
 name = "rust-embed-for-web"
-version = "11.5.1"
+version = "11.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "52c77b02e0e17f68e7a63d7206fa669037afb117e96e4ad1684362167b57271a"
+checksum = "917afbcb84e3c424c8bb47b089b2db983ef82f03395d85113446898221ef89de"
 dependencies = [
  "rust-embed-for-web-impl",
  "rust-embed-for-web-utils",
@@ -10647,9 +10647,9 @@ dependencies = [
 
 [[package]]
 name = "rust-embed-for-web-impl"
-version = "11.5.1"
+version = "11.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "804cb53a09b20ac25be1ea14d7ae1f5647ad868b789f0349ac7be57a0f3c58dd"
+checksum = "02e0693a8e06225b0db49e4f6174bf9b31d71c0e72f3ce0cc6979147372b09d8"
 dependencies = [
  "brotli 8.0.4",
  "flate2",
@@ -10664,12 +10664,14 @@ dependencies = [
 
 [[package]]
 name = "rust-embed-for-web-utils"
-version = "11.5.1"
+version = "11.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4c6bd59bd773394a56a20cdb9f6ab2ace8eb0c0138928738b039dc09ce65736"
+checksum = "e503080adcf5e38b106a6140917af2eafea1b4a1af910065e1af5d8711435e65"
 dependencies = [
  "base85rs",
+ "brotli-decompressor 5.0.3",
  "chrono",
+ "flate2",
  "globset",
  "new_mime_guess",
  "sha2 0.11.0",

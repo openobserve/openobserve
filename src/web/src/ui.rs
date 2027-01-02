@@ -17,16 +17,17 @@ use std::io::Read;
 
 use axum::{
     Router,
-    body::Body,
+    body::{Body, Bytes},
     extract::{Path, State},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, header, response::Builder},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
 };
 use flate2::read::GzDecoder;
+use rust_embed_for_web::EmbedableFile;
 
-use crate::{UiFile, asset};
+use crate::WebAssets;
 
 /// Serve static files from embedded web assets
 pub async fn serve(Path(path): Path<String>, headers: HeaderMap) -> impl IntoResponse {
@@ -55,29 +56,18 @@ pub async fn serve(Path(path): Path<String>, headers: HeaderMap) -> impl IntoRes
     resp
 }
 
-/// Whether the client takes gzip: `gzip` or `*` is listed and not refused with `q=0`.
+/// Any form this does not recognize counts as "no", so the client gets plain content.
 fn accepts_gzip(headers: &HeaderMap) -> bool {
-    let mut any = false;
-    for value in headers.get_all(header::ACCEPT_ENCODING) {
-        for item in value.to_str().unwrap_or_default().split(',') {
-            let mut parts = item.split(';').map(str::trim);
-            let name = parts.next().unwrap_or_default();
-            let allowed = !parts
-                .filter_map(|p| p.strip_prefix("q=").or_else(|| p.strip_prefix("Q=")))
-                .any(|q| q.parse::<f32>().is_ok_and(|q| q == 0.0));
-            if name.eq_ignore_ascii_case("gzip") {
-                return allowed;
-            }
-            any |= name == "*" && allowed;
-        }
-    }
-    any
-}
-
-fn gunzip(data: &[u8]) -> std::io::Result<Vec<u8>> {
-    let mut plain = Vec::new();
-    GzDecoder::new(data).read_to_end(&mut plain)?;
-    Ok(plain)
+    headers
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|item| {
+            let (name, q) = item.split_once(";q=").unwrap_or((item, "1"));
+            name.trim().eq_ignore_ascii_case("gzip")
+                && q.trim().parse::<f32>().is_ok_and(|q| q > 0.0)
+        })
 }
 
 fn serve_file(path: &str, gzip_ok: bool) -> Response {
@@ -92,8 +82,39 @@ fn serve_file(path: &str, gzip_ok: bool) -> Response {
         file_path = "index.html";
     }
 
-    match asset(file_path) {
-        Some(file) => file_response(file_path, file, gzip_ok),
+    match WebAssets::get(file_path) {
+        Some(content) => {
+            let mime = mime_guess::from_path(file_path).first_or_octet_stream();
+
+            // Vite emits content-hashed filenames under assets/ and monacoeditorwork/,
+            // so those URLs are safe to cache forever. index.html must revalidate so
+            // users pick up new deploys. Everything else gets a short TTL.
+            let cache_control =
+                if file_path.starts_with("assets/") || file_path.starts_with("monacoeditorwork/") {
+                    "public, max-age=31536000, immutable"
+                } else if file_path == "index.html" {
+                    "no-cache"
+                } else {
+                    "public, max-age=3600"
+                };
+
+            let response = Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, mime.as_ref())
+                .header(header::CACHE_CONTROL, cache_control)
+                .header("X-Content-Type-Options", "nosniff");
+            match content.data_gzip() {
+                // `base_href_middleware` rewrites index.html, so it must stay plain.
+                Some(gzip) => gzip_response(
+                    response,
+                    Bytes::from_owner(gzip),
+                    gzip_ok && file_path != "index.html",
+                ),
+                None => response
+                    .body(Body::from(Bytes::from_owner(content.data())))
+                    .unwrap(),
+            }
+        }
         None => Response::builder()
             .status(StatusCode::NOT_FOUND)
             .body(Body::from("Not Found"))
@@ -101,39 +122,21 @@ fn serve_file(path: &str, gzip_ok: bool) -> Response {
     }
 }
 
-fn file_response(file_path: &str, file: UiFile, gzip_ok: bool) -> Response {
-    let mime = mime_guess::from_path(file_path).first_or_octet_stream();
-
-    // Vite emits content-hashed filenames under assets/ and monacoeditorwork/,
-    // so those URLs are safe to cache forever. index.html must revalidate so
-    // users pick up new deploys. Everything else gets a short TTL.
-    let cache_control =
-        if file_path.starts_with("assets/") || file_path.starts_with("monacoeditorwork/") {
-            "public, max-age=31536000, immutable"
-        } else if file_path == "index.html" {
-            "no-cache"
-        } else {
-            "public, max-age=3600"
-        };
-    let mut response = Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, mime.as_ref())
-        .header(header::CACHE_CONTROL, cache_control)
-        .header("X-Content-Type-Options", "nosniff");
-    let mut data = file.data;
-    if file.gzipped {
-        response = response.header(header::VARY, "accept-encoding");
-        if gzip_ok {
-            // The compression layer leaves a response alone once it has an encoding.
-            response = response.header(header::CONTENT_ENCODING, "gzip");
-        } else {
-            match gunzip(&data) {
-                Ok(plain) => data = plain.into(),
-                Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-            }
-        }
+/// Sends the stored gzip bytes as they are, or unpacked if `gzip_ok` is false.
+fn gzip_response(response: Builder, gzip: Bytes, gzip_ok: bool) -> Response {
+    let response = response.header(header::VARY, "accept-encoding");
+    if gzip_ok {
+        return response
+            .header(header::CONTENT_ENCODING, "gzip")
+            .body(Body::from(gzip))
+            .unwrap();
     }
-    response.body(Body::from(data)).unwrap()
+    // Not `EmbedableFile::data`: it keeps every file it unpacks in memory for good.
+    let mut plain = Vec::new();
+    match GzDecoder::new(&gzip[..]).read_to_end(&mut plain) {
+        Ok(_) => response.body(Body::from(plain)).unwrap(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
 /// Middleware to rewrite base href in HTML responses
@@ -210,9 +213,8 @@ pub fn ui_routes(base_href: &str) -> Router {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
-
     use axum::http::Request;
+    use flate2::{Compression, read::GzEncoder};
     use tower::ServiceExt;
 
     use super::*;
@@ -220,40 +222,31 @@ mod tests {
     #[test]
     fn gzip_is_used_only_when_the_client_takes_it() {
         for (value, expected) in [
-            (Some("gzip, deflate, br, zstd"), true),
-            (Some("GZIP;q=0.5"), true),
-            (Some("*"), true),
-            (Some("*, gzip;q=0"), false),
-            (Some("gzip;Q=0"), false),
-            (Some("br"), false),
-            (Some("identity"), false),
-            (Some(""), false),
-            (None, false),
+            ("gzip, deflate, br, zstd", true),
+            ("br, GZIP;q=0.5", true),
+            ("br, gzip;q=0", false),
+            ("br", false),
+            ("", false),
         ] {
             let mut headers = HeaderMap::new();
-            if let Some(value) = value {
-                headers.insert(header::ACCEPT_ENCODING, HeaderValue::from_static(value));
-            }
+            headers.insert(header::ACCEPT_ENCODING, HeaderValue::from_static(value));
             assert_eq!(accepts_gzip(&headers), expected, "{value:?}");
         }
+        assert!(!accepts_gzip(&HeaderMap::new()));
     }
 
     #[tokio::test]
     async fn a_gzipped_file_reaches_every_client_with_the_same_content() {
         let plain = b"console.log('ui');".repeat(50);
-        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
-        encoder.write_all(&plain).unwrap();
-        let packed = encoder.finish().unwrap();
+        let mut packed = Vec::new();
+        GzEncoder::new(&plain[..], Compression::default())
+            .read_to_end(&mut packed)
+            .unwrap();
 
         for (gzip_ok, encoding, body) in [(true, Some("gzip"), &packed), (false, None, &plain)] {
-            let file = UiFile {
-                gzipped: true,
-                data: packed.clone().into(),
-            };
-            let resp = file_response("assets/app.js", file, gzip_ok);
+            let resp = gzip_response(Response::builder(), packed.clone().into(), gzip_ok);
             assert_eq!(resp.status(), StatusCode::OK);
             assert_eq!(resp.headers()[header::VARY], "accept-encoding");
-            assert_eq!(resp.headers()[header::CONTENT_TYPE], "text/javascript");
             let sent = resp.headers().get(header::CONTENT_ENCODING);
             assert_eq!(sent.map(|v| v.to_str().unwrap()), encoding);
             let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)

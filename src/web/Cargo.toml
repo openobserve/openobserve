@@ -13,7 +13,3 @@ rust-embed-for-web.workspace = true
 [dev-dependencies]
 tokio.workspace = true
 tower.workspace = true
-
-[build-dependencies]
-# Not the workspace entry: its zlib feature makes the build machine compile C.
-flate2 = "1.0"
