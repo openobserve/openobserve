@@ -28,11 +28,9 @@ use datafusion::{
 };
 use hashbrown::HashSet;
 
-use crate::datafusion::physical_optimizer::{
-    index_optimizer::utils::{
-        aggregate_input_drops_rows, is_complex_plan, is_unfiltered_count_rows,
-    },
-    utils::{get_column_name, is_column},
+use crate::datafusion::physical_optimizer::index_optimizer::utils::{
+    aggregate_input_drops_rows, aggregate_output, grouped_index_field, is_complex_plan,
+    is_unfiltered_count_rows,
 };
 
 #[rustfmt::skip]
@@ -67,7 +65,6 @@ pub fn is_simple_topn(plan: Arc<dyn ExecutionPlan>, index_fields: HashSet<String
 struct SimpleTopnVisitor {
     pub simple_topn: Option<(Vec<String>, usize, bool)>,
     index_fields: HashSet<String>,
-    secondary_sort_columns: Vec<String>,
     projection_len: Option<usize>,
 }
 
@@ -76,7 +73,6 @@ impl SimpleTopnVisitor {
         Self {
             simple_topn: None,
             index_fields,
-            secondary_sort_columns: Vec::new(),
             projection_len: None,
         }
     }
@@ -100,49 +96,34 @@ impl<'n> TreeNodeVisitor<'n> for SimpleTopnVisitor {
                 return self.reject();
             }
 
-            // the primary sort must be on the count(*) result, not on an index field
-            let first_sort = sort_exprs.first();
-            if is_column(&first_sort.expr)
-                && self
-                    .index_fields
-                    .contains(get_column_name(&first_sort.expr))
-            {
-                return self.reject();
-            }
-
-            // secondary sorts must be ASC columns; their names are validated against the
-            // group by fields at the ProjectionExec
-            for sort in sort_exprs.iter().skip(1) {
-                if sort.options.descending || !is_column(&sort.expr) {
+            // sort by the count(*) result, then by group by fields in ascending order
+            let input = sort_merge.input();
+            for (position, sort) in sort_exprs.iter().enumerate() {
+                let Some((aggregate, output)) = aggregate_output(&sort.expr, input) else {
+                    return self.reject();
+                };
+                let group_len = aggregate.group_expr().expr().len();
+                let is_expected = if position == 0 {
+                    output == group_len
+                } else {
+                    output < group_len && !sort.options.descending
+                };
+                if !is_expected {
                     return self.reject();
                 }
-                self.secondary_sort_columns
-                    .push(get_column_name(&sort.expr).to_string());
             }
 
             // fields are filled in at the AggregateExec
-            self.simple_topn = Some((vec![], fetch, !first_sort.options.descending));
+            let ascend = !sort_exprs.first().options.descending;
+            self.simple_topn = Some((vec![], fetch, ascend));
         } else if let Some(projection) = node.downcast_ref::<ProjectionExec>() {
-            // expect [field1, .., fieldN, count(*)]; the exact length is validated against
+            // expect the group by fields and count(*); the exact length is validated against
             // the group by at the AggregateExec
             let exprs = projection.expr();
             if !(2..=MAX_SIMPLE_TOPN_FIELDS + 1).contains(&exprs.len()) {
                 return self.reject();
             }
             self.projection_len = Some(exprs.len());
-
-            // secondary sorts must reference the group by fields (the leading projection aliases)
-            let group_aliases: HashSet<&str> = exprs[..exprs.len() - 1]
-                .iter()
-                .map(|expr| expr.alias.as_str())
-                .collect();
-            if self
-                .secondary_sort_columns
-                .iter()
-                .any(|col| !group_aliases.contains(col.as_str()))
-            {
-                return self.reject();
-            }
         } else if let Some(aggregate) = node.downcast_ref::<AggregateExec>() {
             let group_len = aggregate.group_expr().expr().len();
             if !(1..=MAX_SIMPLE_TOPN_FIELDS).contains(&group_len)
@@ -157,11 +138,11 @@ impl<'n> TreeNodeVisitor<'n> for SimpleTopnVisitor {
             // all group by fields must be index fields
             let mut fields = Vec::with_capacity(group_len);
             for (group_expr, _) in aggregate.group_expr().expr().iter() {
-                let column_name = get_column_name(group_expr);
-                if !is_column(group_expr) || !self.index_fields.contains(column_name) {
+                let Some(field) = grouped_index_field(aggregate, group_expr, &self.index_fields)
+                else {
                     return self.reject();
-                }
-                fields.push(column_name.to_string());
+                };
+                fields.push(field.to_string());
             }
             if let Some(simple_topn) = &mut self.simple_topn {
                 simple_topn.0 = fields;
@@ -301,6 +282,38 @@ mod tests {
             // Invalid case: wrong aggregate function (not count)
             (
                 "select name, max(name) as maximum from t where match_all('error') group by name order by maximum desc limit 10",
+                None,
+            ),
+            // Valid case: the count can come first
+            (
+                "select count(*) as cnt, name from t group by name order by cnt desc limit 10",
+                Some(IndexOptimizeMode::SimpleTopN(
+                    vec!["name".to_string()],
+                    10,
+                    false,
+                )),
+            ),
+            // Invalid cases: the sort is not on the count itself
+            (
+                "select name as label, count(*) as cnt from t group by name order by label limit 10",
+                None,
+            ),
+            (
+                "select name, count(*) as cnt from t group by name order by cast(cnt as varchar) desc limit 10",
+                None,
+            ),
+            // Invalid cases: the group by field is computed or is another stored column
+            (
+                "select name, count(*) as cnt from (select id as name from t) s group by name order by cnt desc limit 10",
+                None,
+            ),
+            (
+                "select name, count(*) as cnt from (select cast(name as bigint) as name from t) s group by name order by cnt desc limit 10",
+                None,
+            ),
+            // Invalid case: a computed column named _timestamp can be NULL
+            (
+                "select name, count(_timestamp) as cnt from (select name, nullif(_timestamp, 5) as _timestamp from t) s group by name order by cnt desc limit 10",
                 None,
             ),
             // Invalid case: count over a nullable/non-timestamp field is not equivalent to
@@ -654,7 +667,6 @@ mod tests {
         let fields = HashSet::from(["service".to_string()]);
         let visitor = SimpleTopnVisitor::new(fields.clone());
         assert!(visitor.simple_topn.is_none());
-        assert!(visitor.secondary_sort_columns.is_empty());
         assert!(visitor.projection_len.is_none());
         assert_eq!(visitor.index_fields, fields);
     }
@@ -664,7 +676,6 @@ mod tests {
         let fields: HashSet<String> = HashSet::new();
         let visitor = SimpleTopnVisitor::new(fields.clone());
         assert!(visitor.simple_topn.is_none());
-        assert!(visitor.secondary_sort_columns.is_empty());
         assert!(visitor.index_fields.is_empty());
     }
 

@@ -15,10 +15,7 @@
 
 use std::sync::Arc;
 
-use config::{
-    TIMESTAMP_COL_NAME,
-    meta::{histogram_origin::histogram_bucket_offset, inverted_index::IndexOptimizeMode},
-};
+use config::meta::{histogram_origin::histogram_bucket_offset, inverted_index::IndexOptimizeMode};
 use datafusion::{
     common::{
         Result,
@@ -36,11 +33,9 @@ use datafusion::{
 };
 use hashbrown::HashSet;
 
-use crate::datafusion::physical_optimizer::{
-    index_optimizer::utils::{
-        aggregate_input_drops_rows, is_complex_plan, is_unfiltered_count_rows,
-    },
-    utils::{get_column_name, is_column},
+use crate::datafusion::physical_optimizer::index_optimizer::utils::{
+    aggregate_input_drops_rows, grouped_index_field, is_complex_plan, is_timestamp_column,
+    is_unfiltered_count_rows,
 };
 
 #[rustfmt::skip]
@@ -100,7 +95,8 @@ impl<'n> TreeNodeVisitor<'n> for SimpleHistogramVisitor {
                     && let Some(func) = get_data_bin(group_expr)
                     && func.args().len() == 3
                     // check second argument is _timestamp (with an optional timezone shift)
-                    && let Some(ts_offset) = get_timestamp_offset(&func.args()[1])
+                    && let Some(ts_offset) =
+                        get_timestamp_offset(&func.args()[1], aggregate.input())
                 {
                     let args = func.args();
                     if let Some(histogram_interval) = get_histogram_interval(&args[0])
@@ -186,14 +182,20 @@ fn is_on_histogram_origin_grid(origin: &Arc<dyn PhysicalExpr>, interval_micros: 
 /// expression: `to_timestamp_micros(_timestamp)` yields 0 and
 /// `to_timestamp_micros(_timestamp + offset)` — the shape histogram() with a timezone
 /// rewrites to — yields the offset. None when the source is not the timestamp column.
-fn get_timestamp_offset(expr: &Arc<dyn PhysicalExpr>) -> Option<i64> {
+fn get_timestamp_offset(
+    expr: &Arc<dyn PhysicalExpr>,
+    input: &Arc<dyn ExecutionPlan>,
+) -> Option<i64> {
     let func = expr.downcast_ref::<ScalarFunctionExpr>()?;
+    if func.fun().name() != "to_timestamp_micros" {
+        return None;
+    }
     let arg = func.args().first()?;
-    if get_column_name(arg) == TIMESTAMP_COL_NAME {
+    if is_timestamp_column(arg, input) {
         return Some(0);
     }
     let bin = arg.downcast_ref::<BinaryExpr>()?;
-    if *bin.op() != Operator::Plus || get_column_name(bin.left()) != TIMESTAMP_COL_NAME {
+    if *bin.op() != Operator::Plus || !is_timestamp_column(bin.left(), input) {
         return None;
     }
     match bin.right().downcast_ref::<Literal>()?.value() {
@@ -266,42 +268,34 @@ impl<'n> TreeNodeVisitor<'n> for SimpleMultiHistogramVisitor {
             {
                 let groups = aggregate.group_expr().expr();
                 // One must be date_bin (histogram), the other must be an index field column
-                let date_bin_idx = groups
+                let date_bin = groups.iter().find_map(|(expr, _)| get_data_bin(expr));
+                let field = groups
                     .iter()
-                    .position(|(expr, _)| get_data_bin(expr).is_some());
-                let col_idx = groups.iter().position(|(expr, _)| is_column(expr));
+                    .find_map(|(expr, _)| grouped_index_field(aggregate, expr, &self.index_fields));
 
-                if let (Some(db_idx), Some(c_idx)) = (date_bin_idx, col_idx)
-                    && db_idx != c_idx
+                if let (Some(func), Some(field)) = (date_bin, field)
+                    && func.args().len() == 3
+                    && let Some(ts_offset) =
+                        get_timestamp_offset(&func.args()[1], aggregate.input())
                 {
-                    let (col_expr, _) = &groups[c_idx];
-                    let column_name = get_column_name(col_expr);
-                    if self.index_fields.contains(column_name) {
-                        // Extract histogram parameters from the date_bin expression
-                        let func = get_data_bin(&groups[db_idx].0).unwrap();
-                        if func.args().len() == 3
-                            && let Some(ts_offset) = get_timestamp_offset(&func.args()[1])
-                        {
-                            let args = func.args();
-                            if let Some(histogram_interval) = get_histogram_interval(&args[0])
-                                && is_on_histogram_origin_grid(&args[2], histogram_interval as i64)
-                            {
-                                let (start_time, end_time) =
-                                    (self.time_range.0 + ts_offset, self.time_range.1 + ts_offset);
-                                let rounding_by = histogram_interval as i64;
-                                let min_value =
-                                    start_time - histogram_bucket_offset(start_time, rounding_by);
-                                let max_value = end_time;
-                                self.simple_multi_histogram = Some((
-                                    min_value,
-                                    max_value,
-                                    histogram_interval,
-                                    ts_offset,
-                                    column_name.to_string(),
-                                ));
-                                return Ok(TreeNodeRecursion::Continue);
-                            }
-                        }
+                    let args = func.args();
+                    if let Some(histogram_interval) = get_histogram_interval(&args[0])
+                        && is_on_histogram_origin_grid(&args[2], histogram_interval as i64)
+                    {
+                        let (start_time, end_time) =
+                            (self.time_range.0 + ts_offset, self.time_range.1 + ts_offset);
+                        let rounding_by = histogram_interval as i64;
+                        let min_value =
+                            start_time - histogram_bucket_offset(start_time, rounding_by);
+                        let max_value = end_time;
+                        self.simple_multi_histogram = Some((
+                            min_value,
+                            max_value,
+                            histogram_interval,
+                            ts_offset,
+                            field.to_string(),
+                        ));
+                        return Ok(TreeNodeRecursion::Continue);
                     }
                 }
             }
@@ -439,6 +433,15 @@ mod tests {
                 "SELECT histogram(_timestamp) as ts, count(*) as cnt from (SELECT * from t limit 10) group by ts",
                 None,
             ),
+            // the index buckets the stored microsecond timestamp only
+            (
+                "SELECT histogram(_timestamp) as ts, count(*) as cnt from (SELECT cast(name as bigint) as _timestamp from t) group by ts",
+                None,
+            ),
+            (
+                "SELECT date_bin(interval '1 day', to_timestamp_seconds(_timestamp), to_timestamp('1970-01-01T00:00:00')) as ts, count(*) as cnt from t group by ts",
+                None,
+            ),
         ];
 
         for (sql, expected) in cases {
@@ -555,6 +558,15 @@ mod tests {
             ),
             (
                 "SELECT histogram(_timestamp) as ts, level, count(*) as cnt from (SELECT * from t limit 10) group by ts, level",
+                None,
+            ),
+            // level is another stored column, or a computed one
+            (
+                "SELECT histogram(_timestamp) as ts, level, count(*) as cnt from (SELECT _timestamp, name as level from t) group by ts, level",
+                None,
+            ),
+            (
+                "SELECT histogram(_timestamp) as ts, level, count(*) as cnt from (SELECT _timestamp, cast(level as bigint) as level from t) group by ts, level",
                 None,
             ),
         ];

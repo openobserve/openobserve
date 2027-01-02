@@ -14,6 +14,8 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 mod index;
+#[cfg(test)]
+mod index_answers_tests;
 mod plan;
 mod redaction;
 mod scan;
@@ -42,7 +44,7 @@ use crate::{
 pub async fn search(
     trace_id: &str,
     req: &FlightSearchRequest,
-) -> Result<(SessionContext, Arc<dyn ExecutionPlan>, ScanStats), Error> {
+) -> Result<(SessionContext, Arc<dyn ExecutionPlan>, ScanStats, usize), Error> {
     log::info!("[trace_id {trace_id}] flight->search: start");
     let (ctx, physical_plan, source) = decode_plan(trace_id, req).await?;
     let settings = StreamSearchSettings::load(req, &source).await?;
@@ -75,7 +77,7 @@ pub async fn search(
     );
 
     let mut scan_stats = ScanStats::new();
-    let (aggregates, scan_files) =
+    let (aggregates, scan_files, missing_files) =
         split_scan_files(&query, req, &settings, &index, &mut scan_stats).await?;
     // Moved in so the file list is freed right after the storage load, before the WAL.
     let tables = collect_table_providers(
@@ -117,5 +119,5 @@ pub async fn search(
                 .build()
         )
     );
-    Ok((ctx, physical_plan, scan_stats))
+    Ok((ctx, physical_plan, scan_stats, missing_files))
 }

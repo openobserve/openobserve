@@ -439,6 +439,7 @@ mod tests {
             scan_stats: ScanStats::new(),
             peak_memory: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             profile: None,
+            missing_files: 0,
             role: NodeRole::Follower,
         }
     }

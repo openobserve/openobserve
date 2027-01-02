@@ -61,4 +61,5 @@ usage_reporting.workspace = true
 
 [dev-dependencies]
 o2_enterprise = { workspace = true, default-features = false, features = ["test-utils"] }
+tantivy_utils.workspace = true
 tracing-subscriber.workspace = true

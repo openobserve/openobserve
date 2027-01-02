@@ -340,11 +340,12 @@ pub async fn get_latest_traces(
             return map_error_to_http_response(&err, Some(trace_id));
         }
     };
-    let batch = match result {
+    let mut batch = match result {
         list::TraceListResult::Empty(response) => return MetaHttpResponse::json(response),
         list::TraceListResult::Complete(batch) => batch,
     };
     let is_partial = batch.is_partial;
+    let function_error = std::mem::take(&mut batch.message);
     let traces = batch.into_sorted_items(plan.sort);
     let time = start.elapsed().as_secs_f64();
     record_latest_traces_metrics(&org_id, "200", time);
@@ -358,7 +359,7 @@ pub async fn get_latest_traces(
             .map(|trace| json::to_value(trace).unwrap())
             .collect(),
         trace_id,
-        function_error: plan.options.range_error,
+        function_error,
         is_partial: Some(is_partial),
     })
 }

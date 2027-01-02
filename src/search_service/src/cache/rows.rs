@@ -32,7 +32,7 @@ use crate::{
 };
 
 /// Bump whenever a cached entry's layout or meaning changes, so older files stop matching.
-const ROWS_CACHE_VERSION: &str = "rows-v1";
+const ROWS_CACHE_VERSION: &str = "rows-v2";
 
 /// A full result bucket frees 10x the incoming file, so a cell stays a hundredth of the bucket.
 const MAX_CELL_SHARE_OF_BUCKET: usize = 100;
@@ -393,6 +393,29 @@ mod tests {
             key(&page("SELECT * FROM t", -1, 0)).unwrap().cell_rows(),
             -1
         );
+    }
+
+    #[test]
+    fn rows_cached_before_the_index_fixes_are_not_read() {
+        let input = page("SELECT * FROM t", 50, 0);
+        let key = RowsCacheKey::new("o", StreamType::Logs, "t", &input, None, true, 0).unwrap();
+        let query = &input.req.query;
+        let dir = |version: &str| {
+            let body = json!([
+                version,
+                query.sql,
+                query.quick_mode,
+                query.timezone,
+                50,
+                input.req.regions,
+                input.req.clusters,
+                input.req.local_mode,
+                None::<&str>,
+            ]);
+            format!("results/o/logs/t/{}", sum64(&body.to_string()))
+        };
+        assert_ne!(key.dir, dir("rows-v1"));
+        assert_eq!(key.dir, dir("rows-v2"), "cached keys must not change");
     }
 
     #[test]

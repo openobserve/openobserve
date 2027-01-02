@@ -15,13 +15,14 @@
 
 use std::sync::Arc;
 
+use arrow_schema::DataType;
 use config::meta::inverted_index::IndexOptimizeMode;
 use datafusion::{
     common::{
         Result,
         tree_node::{TreeNode, TreeNodeRecursion, TreeNodeVisitor},
     },
-    physical_expr::{ScalarFunctionExpr, expressions::Column},
+    physical_expr::ScalarFunctionExpr,
     physical_plan::{
         ExecutionPlan, PhysicalExpr, aggregates::AggregateExec, filter::FilterExec,
         projection::ProjectionExec, sorts::sort_preserving_merge::SortPreservingMergeExec,
@@ -30,8 +31,11 @@ use datafusion::{
 use hashbrown::HashSet;
 
 use crate::datafusion::physical_optimizer::{
-    index_optimizer::utils::{aggregate_input_drops_rows, is_complex_plan},
-    utils::{get_column_name, is_column},
+    index_optimizer::utils::{
+        aggregate_input_drops_rows, aggregate_output, grouped_index_field, is_complex_plan,
+        reads_scan_columns,
+    },
+    utils::get_column_name,
 };
 
 #[rustfmt::skip]
@@ -87,7 +91,8 @@ impl<'n> TreeNodeVisitor<'n> for SimpleDistinctVisitor {
                 && fetch > 0
                 && sort_merge.expr().len() == 1
                 && sort_merge.expr().iter().collect::<Vec<_>>().len() == 1
-                && is_column(&sort_merge.expr().first().expr)
+                && aggregate_output(&sort_merge.expr().first().expr, sort_merge.input())
+                    .is_some_and(|(_, output)| output == 0)
             {
                 self.simple_distinct = Some((
                     "".to_string(), // Will be set when we find the group by field
@@ -106,19 +111,14 @@ impl<'n> TreeNodeVisitor<'n> for SimpleDistinctVisitor {
                 && aggregate.aggr_expr().is_empty()
                 && !aggregate_input_drops_rows(aggregate)
                 && let Some((group_expr, _)) = aggregate.group_expr().expr().first()
+                && let Some(field) = grouped_index_field(aggregate, group_expr, &self.index_fields)
+                && is_ordered_like_its_text(group_expr, aggregate)
             {
-                let column_name = get_column_name(group_expr);
-                if is_column(group_expr) && self.index_fields.contains(column_name) {
-                    // Update the simple_distinct with the correct field name
-                    if let Some(simple_distinct) = &mut self.simple_distinct {
-                        self.simple_distinct = Some((
-                            column_name.to_string(),
-                            simple_distinct.1,
-                            simple_distinct.2,
-                        ));
-                    }
-                    return Ok(TreeNodeRecursion::Continue);
+                // Update the simple_distinct with the correct field name
+                if let Some(simple_distinct) = &mut self.simple_distinct {
+                    simple_distinct.0 = field.to_string();
                 }
+                return Ok(TreeNodeRecursion::Continue);
             }
             // if not simple distinct, stop visiting
             self.simple_distinct = None;
@@ -126,19 +126,7 @@ impl<'n> TreeNodeVisitor<'n> for SimpleDistinctVisitor {
         } else if let Some(projection) = node.downcast_ref::<ProjectionExec>() {
             // Check ProjectionExec for the structure: [index_field]
             let exprs = projection.expr();
-            // below the aggregate the distinct field must pass through under its own name, or
-            // the index is read for a different field than the one the query groups by
-            let renames_field = self.simple_distinct.as_ref().is_some_and(|(field, ..)| {
-                !field.is_empty()
-                    && exprs.first().is_some_and(|expr| {
-                        // a bare column only: a cast changes the values and their order
-                        expr.expr
-                            .downcast_ref::<Column>()
-                            .is_none_or(|column| column.name() != field)
-                            || expr.alias != *field
-                    })
-            });
-            if exprs.len() == 1 && !renames_field {
+            if exprs.len() == 1 {
                 // First expression should be the index field
                 // We'll validate this in the AggregateExec
                 return Ok(TreeNodeRecursion::Continue);
@@ -152,7 +140,8 @@ impl<'n> TreeNodeVisitor<'n> for SimpleDistinctVisitor {
                 self.simple_distinct
                     .as_ref()
                     .is_some_and(|(field, ..)| *field == column)
-            }) {
+            }) && reads_scan_columns(filter.predicate(), filter.input())
+            {
                 return Ok(TreeNodeRecursion::Continue);
             }
             // If projection doesn't have exactly 2 expressions, stop visiting
@@ -165,6 +154,12 @@ impl<'n> TreeNodeVisitor<'n> for SimpleDistinctVisitor {
         }
         Ok(TreeNodeRecursion::Continue)
     }
+}
+
+/// The index returns the first terms in text order, where 10 sorts before 2.
+fn is_ordered_like_its_text(expr: &Arc<dyn PhysicalExpr>, aggregate: &AggregateExec) -> bool {
+    expr.data_type(&aggregate.input().schema())
+        .is_ok_and(|data_type| data_type.is_string() || data_type == DataType::Boolean)
 }
 
 fn is_simple_str_match(expr: &Arc<dyn PhysicalExpr>) -> Option<String> {
@@ -258,6 +253,15 @@ mod tests {
                 "select name from (select cast(name as bigint) as name from t) s group by name order by name asc limit 10",
                 None,
             ),
+            // the index returns the first names, which need not have the first computed values
+            (
+                "select name from t group by name order by cast(name as bigint) asc limit 10",
+                None,
+            ),
+            (
+                "select upper(name) as upper_name from t group by name order by upper_name asc limit 10",
+                None,
+            ),
             // str_match on another index field filters rows, not the distinct field's terms
             (
                 "select name from t where str_match(id, 'a') group by name order by name asc limit 10",
@@ -302,6 +306,40 @@ mod tests {
                 "{sql}: {:?}",
                 get_plan_string(&physical_plan)
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_is_simple_distinct_needs_a_type_ordered_like_its_text() {
+        for (data_type, expected) in [
+            (DataType::Utf8, true),
+            (DataType::Utf8View, true),
+            (DataType::LargeUtf8, true),
+            (DataType::Boolean, true),
+            (DataType::Int64, false),
+            (DataType::UInt64, false),
+            (DataType::Float64, false),
+        ] {
+            let schema = Arc::new(Schema::new(vec![Field::new(
+                "name",
+                data_type.clone(),
+                true,
+            )]));
+            let batch = RecordBatch::new_empty(schema.clone());
+            let table = MemTable::try_new(schema, vec![vec![batch.clone()], vec![batch]]).unwrap();
+            let ctx = SessionContext::new();
+            ctx.register_table("t", Arc::new(table)).unwrap();
+            for order in ["asc", "desc"] {
+                let sql = format!("select name from t group by name order by name {order} limit 2");
+                let plan = ctx.sql(&sql).await.unwrap();
+                let plan = plan.create_physical_plan().await.unwrap();
+                let index_fields = HashSet::from(["name".to_string()]);
+                assert_eq!(
+                    is_simple_distinct(plan, index_fields).is_some(),
+                    expected,
+                    "{data_type} {order}"
+                );
+            }
         }
     }
 

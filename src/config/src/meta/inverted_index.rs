@@ -52,32 +52,6 @@ impl IndexOptimizeMode {
     pub fn is_aggregate(&self) -> bool {
         !matches!(self, IndexOptimizeMode::SimpleSelect(..))
     }
-
-    pub fn to_rule_string(&self) -> String {
-        match self {
-            IndexOptimizeMode::SimpleSelect(limit, ascend) => format!("s(l:{limit},a:{ascend})"),
-            IndexOptimizeMode::SimpleCount => "c".to_string(),
-            IndexOptimizeMode::SimpleHistogram(min_value, bucket_width, num_buckets, ts_offset) => {
-                format!("h(m:{min_value},b:{bucket_width},n:{num_buckets},o:{ts_offset})")
-            }
-            IndexOptimizeMode::SimpleMultiHistogram(
-                min_value,
-                max_value,
-                bucket_width,
-                ts_offset,
-                field,
-            ) => {
-                format!("mh(m:{min_value},x:{max_value},b:{bucket_width},o:{ts_offset},f:{field})")
-            }
-            IndexOptimizeMode::SimpleTopN(fields, limit, ascend) => {
-                let fields_str = fields.join(",");
-                format!("t(f:{fields_str},l:{limit},a:{ascend})")
-            }
-            IndexOptimizeMode::SimpleDistinct(field, limit, ascend) => {
-                format!("d(f:{field},l:{limit},a:{ascend})")
-            }
-        }
-    }
 }
 
 impl std::fmt::Display for IndexOptimizeMode {
@@ -254,48 +228,6 @@ mod tests {
         assert_eq!(
             IndexOptimizeMode::SimpleDistinct("uid".to_string(), 10, true).referenced_fields(),
             vec!["uid".to_string()]
-        );
-    }
-
-    #[test]
-    fn test_to_rule_string_all_variants() {
-        assert_eq!(
-            IndexOptimizeMode::SimpleSelect(100, true).to_rule_string(),
-            "s(l:100,a:true)"
-        );
-        assert_eq!(
-            IndexOptimizeMode::SimpleSelect(50, false).to_rule_string(),
-            "s(l:50,a:false)"
-        );
-        assert_eq!(IndexOptimizeMode::SimpleCount.to_rule_string(), "c");
-        assert_eq!(
-            IndexOptimizeMode::SimpleHistogram(0, 10, 5, 0).to_rule_string(),
-            "h(m:0,b:10,n:5,o:0)"
-        );
-        assert_eq!(
-            IndexOptimizeMode::SimpleHistogram(-100, 25, 20, 0).to_rule_string(),
-            "h(m:-100,b:25,n:20,o:0)"
-        );
-        assert_eq!(
-            IndexOptimizeMode::SimpleMultiHistogram(0, 1000, 10, 0, "level".to_string())
-                .to_rule_string(),
-            "mh(m:0,x:1000,b:10,o:0,f:level)"
-        );
-        assert_eq!(
-            IndexOptimizeMode::SimpleTopN(vec!["cpu".to_string()], 10, true).to_rule_string(),
-            "t(f:cpu,l:10,a:true)"
-        );
-        assert_eq!(
-            IndexOptimizeMode::SimpleTopN(vec!["mem".to_string()], 5, false).to_rule_string(),
-            "t(f:mem,l:5,a:false)"
-        );
-        assert_eq!(
-            IndexOptimizeMode::SimpleDistinct("uid".to_string(), 100, true).to_rule_string(),
-            "d(f:uid,l:100,a:true)"
-        );
-        assert_eq!(
-            IndexOptimizeMode::SimpleDistinct("sid".to_string(), 25, false).to_rule_string(),
-            "d(f:sid,l:25,a:false)"
         );
     }
 

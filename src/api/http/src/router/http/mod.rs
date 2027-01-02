@@ -31,8 +31,9 @@ use config::{
         search::{MultiStreamRequest, Request as SearchRequest, ValuesRequest},
     },
     router::{
-        extract_path_without_query, is_fixed_querier_route, is_public_dashboard_slug,
-        is_querier_request, is_querier_route_by_body, public_dashboard_slug,
+        extract_path_without_query, is_exact_querier_route, is_fixed_querier_route,
+        is_public_dashboard_slug, is_querier_request, is_querier_route_by_body,
+        public_dashboard_slug,
     },
     utils::{json, rand::get_rand_element},
 };
@@ -125,19 +126,19 @@ async fn route(req: Request, path: String, public_slug: Option<String>) -> Respo
 
     // Resolve the candidate nodes (preferred node first, the rest are fail-over
     // targets used when the preferred node can't be reached).
-    let method = req.method().as_str().to_string();
-    let (full_path, nodes) = match resolve_candidates(&method, &path, &cfg.common.base_uri).await {
-        Ok(v) => v,
-        Err(error) => {
-            log::error!(
-                "dispatch: {}, resolve target error: {}, took: {} ms",
-                mask_log_url(&path),
-                mask_log_url(&error),
-                start.elapsed().as_millis()
-            );
-            return no_nodes(&path, error);
-        }
-    };
+    let (full_path, nodes) =
+        match resolve_candidates(req.method(), &path, &cfg.common.base_uri).await {
+            Ok(v) => v,
+            Err(error) => {
+                log::error!(
+                    "dispatch: {}, resolve target error: {}, took: {} ms",
+                    mask_log_url(&path),
+                    mask_log_url(&error),
+                    start.elapsed().as_millis()
+                );
+                return no_nodes(&path, error);
+            }
+        };
 
     // Route based on request type
     if let Some(slug) = public_slug.filter(|_| req.method() == Method::GET) {
@@ -159,18 +160,11 @@ async fn route(req: Request, path: String, public_slug: Option<String>) -> Respo
 /// strategy); the remaining nodes are fail-over candidates the proxy retries on
 /// when the preferred node is unreachable (e.g. while it is being restarted).
 async fn resolve_candidates(
-    method: &str,
+    method: &Method,
     path: &str,
     base_uri: &str,
 ) -> Result<(String, Vec<Node>), String> {
-    // Strip base URI if present
-    let api_path = if !base_uri.is_empty() {
-        path.strip_prefix(base_uri).unwrap_or(path)
-    } else {
-        path
-    };
-
-    let (node_type, nodes) = if is_querier_request(method, api_path) {
+    let (node_type, nodes) = if goes_to_querier(method, path, base_uri) {
         (Role::Querier, get_querier_nodes(path).await)
     } else {
         (
@@ -186,6 +180,17 @@ async fn resolve_candidates(
 
     let nodes = order_nodes(nodes);
     Ok((format!("{}{}", base_uri, path), nodes))
+}
+
+fn goes_to_querier(method: &Method, path: &str, base_uri: &str) -> bool {
+    // Strip base URI if present
+    let api_path = if !base_uri.is_empty() {
+        path.strip_prefix(base_uri).unwrap_or(path)
+    } else {
+        path
+    };
+    // Mounting has already removed the base URI, so the exact match takes `path` itself.
+    is_querier_request(method.as_str(), api_path) || is_exact_querier_route(method, path)
 }
 
 /// Orders the candidate nodes so the preferred node (per dispatch strategy) is
@@ -731,6 +736,7 @@ const SKIP_RESPONSE_HEADERS_STREAMING: &[&str] = &[
     "cache-control",
     "connection",
     "content-length",
+    "x-accel-buffering",
 ];
 
 /// Headers to skip when forwarding responses (non-streaming).
@@ -804,28 +810,37 @@ fn build_request_headers(headers: &HeaderMap, is_streaming: bool) -> reqwest::he
     req_headers
 }
 
-/// Streaming endpoint patterns.
-const STREAMING_ENDPOINTS: &[&str] = &[
+/// Search endpoints whose event stream ends with the search.
+const SEARCH_STREAM_ENDPOINTS: &[&str] = &[
     "/_search_stream",
     "/_values_stream",
     "/_search_multi_stream",
-    "/ai/chat_stream",
-    "/playground/run",
-    "/rca/live_stream",
     "/prometheus/api/v1/query_range",
 ];
 
-/// Streaming routes with path parameters; `{}` matches exactly one non-empty segment.
-const STREAMING_ROUTE_TEMPLATES: &[&str] = &[
+/// Search route with path parameters; `{}` matches exactly one non-empty segment.
+const TRACE_LIST_STREAM_TEMPLATE: &str = "/api/{}/{}/traces/latest_stream";
+
+/// Endpoints with an open-ended event stream.
+const LIVE_STREAM_ENDPOINTS: &[&str] = &["/ai/chat_stream", "/playground/run", "/rca/live_stream"];
+
+/// Open-ended streams with path parameters, as in [`TRACE_LIST_STREAM_TEMPLATE`].
+const LIVE_STREAM_TEMPLATES: &[&str] = &[
     "/api/{}/ai/chats/{}/turns/{}/stream",
     "/api/v2/{}/autoresolve/runs/{}/live_stream",
-    "/api/{}/{}/traces/latest_stream",
 ];
+
+/// Whether an event stream on this path is a search answer, not a live stream.
+pub(crate) fn is_search_stream(path: &str) -> bool {
+    SEARCH_STREAM_ENDPOINTS.iter().any(|&ep| path.ends_with(ep))
+        || matches_route_template(path, TRACE_LIST_STREAM_TEMPLATE)
+}
 
 /// Checks if the request path is for a streaming endpoint.
 fn is_streaming_endpoint(path: &str) -> bool {
-    STREAMING_ENDPOINTS.iter().any(|&ep| path.ends_with(ep))
-        || STREAMING_ROUTE_TEMPLATES
+    is_search_stream(path)
+        || LIVE_STREAM_ENDPOINTS.iter().any(|&ep| path.ends_with(ep))
+        || LIVE_STREAM_TEMPLATES
             .iter()
             .any(|template| matches_route_template(path, template))
 }
@@ -1041,6 +1056,35 @@ mod tests {
     }
 
     #[test]
+    fn only_streams_that_end_with_the_search_are_search_streams() {
+        for path in [
+            "/api/org/_search_stream",
+            "/base/api/org/_search_stream",
+            "/api/org/_values_stream",
+            "/api/org/_search_multi_stream",
+            "/api/org/prometheus/api/v1/query_range",
+            "/api/org/logs/traces/latest_stream",
+            "/base/api/org/logs/traces/latest_stream",
+        ] {
+            assert!(is_search_stream(path), "{path}");
+        }
+        for path in [
+            "/api/org/ai/chat_stream",
+            "/api/org/ai/chats/s1/turns/t1/stream",
+            "/api/org/ai/events",
+            "/api/org/playground/run",
+            "/api/org/mcp",
+            "/api/v2/org/alerts/incidents/i1/rca/live_stream",
+            "/api/v2/org/autoresolve/runs/r1/live_stream",
+            "/api/org/traces/latest_stream",
+            "/api/org/_search_stream/extra",
+            "/api/org/_search",
+        ] {
+            assert!(!is_search_stream(path), "{path}");
+        }
+    }
+
+    #[test]
     fn streaming_route_templates_match_only_the_registered_path_shape() {
         for path in [
             "/api/org/ai/chats/s1/turns/t1/stream",
@@ -1076,7 +1120,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_resolve_candidates_with_base_uri() {
-        let result = resolve_candidates("GET", "/base/api/default/summary", "/base").await;
+        let result = resolve_candidates(&Method::GET, "/base/api/default/summary", "/base").await;
         match result {
             Ok((full_path, nodes)) => {
                 assert!(full_path.contains("/api/default/summary"));
@@ -1085,6 +1129,31 @@ mod tests {
             Err(e) => {
                 assert!(e.contains("No online"));
             }
+        }
+    }
+
+    #[test]
+    fn test_exact_querier_routes_work_under_any_base_uri() {
+        for base in ["", "/o2", "/a", "/api", "/api/acme", "/api/acme/traces"] {
+            for (method, route) in [
+                (Method::GET, "traces/agent_signals"),
+                (Method::POST, "traces/agent_signals/compare"),
+                (Method::GET, "traces/service_graph/edge/history"),
+                (Method::GET, "ai_factory/overview"),
+            ] {
+                let path = format!("/api/acme/{route}?stream=x/traces");
+                assert!(goes_to_querier(&method, &path, base), "{base:?} {path}");
+                assert!(!goes_to_querier(&Method::DELETE, &path, ""), "{path}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_security_searches_go_to_a_querier_by_method() {
+        for base in ["", "/o2"] {
+            let audit = "/api/acme/security/audit?from=0";
+            assert!(goes_to_querier(&Method::GET, audit, base), "{base:?}");
+            assert!(!goes_to_querier(&Method::POST, audit, base), "{base:?}");
         }
     }
 
@@ -1454,6 +1523,25 @@ mod tests {
         assert_eq!(frames[0].as_ref().unwrap(), ": connected\n\n");
         let event = frames[1].as_ref().unwrap();
         assert!(event.starts_with(b"data: {"), "{event:?}");
+    }
+
+    #[tokio::test]
+    async fn a_relayed_stream_carries_one_buffering_header() {
+        let resp: reqwest::Response = Response::builder()
+            .header("X-Accel-Buffering", "no")
+            .body("")
+            .unwrap()
+            .into();
+        let target = ProxyTarget {
+            path: "/api/default/_search_stream".to_string(),
+            full_url: "http://127.0.0.1:5080/api/default/_search_stream".to_string(),
+            node_addr: "127.0.0.1:5080".to_string(),
+        };
+
+        let response = build_response(resp, &target, true, std::time::Instant::now()).await;
+
+        let headers = response.headers().get_all("X-Accel-Buffering");
+        assert_eq!(headers.iter().collect::<Vec<_>>(), ["no"]);
     }
 
     /// An SSE upstream that holds its last event until the client has read the first one.
