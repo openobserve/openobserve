@@ -171,6 +171,8 @@ export const usePanelDataLoader = (
       message: "",
       code: "" as string | number,
     },
+    // One error per query that failed while another query of the panel still drew.
+    queryFailures: [] as string[],
     metadata: {
       queries: [] as any,
       seriesLimiting: undefined as
@@ -483,6 +485,7 @@ export const usePanelDataLoader = (
         state.resultMetaData = injectedPromqlData.value.resultMetaData ?? [];
         state.annotations = [];
         state.errorDetail = injectedPromqlData.value.errorDetail ?? { message: "", code: "" };
+        state.queryFailures = [];
         runCount++;
         shown = true;
         return;
@@ -590,6 +593,7 @@ export const usePanelDataLoader = (
         message: "",
         code: "",
       };
+      state.queryFailures = [];
 
       // Check if the query type is "promql"
       if (panelSchema.value.queryType == "promql") {
@@ -754,10 +758,13 @@ export const usePanelDataLoader = (
 
   // Wire up PromQL and SQL executors (placed here so handleSearch* handlers,
   // processApiError, addTraceId, removeTraceId are all already declared above).
+  const refreshWithoutCache =
+    refreshAfterRestore.clearCacheUnlessHolding(shouldRefreshWithoutCache);
   const { executePromQL } = usePanelPromQLExecutor({
     state,
     panelSchema,
     store,
+    shouldRefreshWithoutCache: refreshWithoutCache,
     dashboardId,
     dashboardName,
     folderId,
@@ -782,8 +789,7 @@ export const usePanelDataLoader = (
     searchType,
     searchResponse,
     is_ui_histogram,
-    shouldRefreshWithoutCache:
-      refreshAfterRestore.clearCacheUnlessHolding(shouldRefreshWithoutCache),
+    shouldRefreshWithoutCache: refreshWithoutCache,
     dashboardId,
     dashboardName,
     folderId,
@@ -970,6 +976,7 @@ export const usePanelDataLoader = (
       state.data = markRaw(tempPanelCacheValue.data ?? []);
       state.loading = tempPanelCacheValue.loading;
       state.errorDetail = tempPanelCacheValue.errorDetail;
+      state.queryFailures = [];
       state.metadata = tempPanelCacheValue.metadata;
       state.resultMetaData = tempPanelCacheValue.resultMetaData;
       state.annotations = tempPanelCacheValue.annotations;
@@ -1007,6 +1014,7 @@ export const usePanelDataLoader = (
     summarizePanelDiagnostics({
       resultMetaData: shown.resultMetaData.value,
       data: shown.data.value,
+      queryFailures: shown.queryFailures.value,
       queryType: panelSchema.value?.queryType,
       queryHasFunction: (queryIndex: number) => {
         const panelQueryIndex =

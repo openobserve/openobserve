@@ -54,6 +54,7 @@ import { createSeriesOverrideLookup } from "../../seriesOverrides";
 import { sortTooltipParams } from "../../tooltipSort";
 import { tooltipPointValue } from "../../cartesianOptions";
 import { stackTotalRows } from "../../stackTotals";
+import { tooltipRow } from "../../tooltipRow";
 
 /**
  * Finds the largest label in the given data array.
@@ -215,7 +216,9 @@ export function buildSQLContext(
       return (
         (keepNullXRows || xAxisKeys.every((key: string) => !isMissing(getDataValue(item, key)))) &&
         // some, not every: one null y must not erase the row, its x category and the other series
+        // A gauge draws a NULL row as an empty dial with the no-value text.
         (!yAxisKeys.length ||
+          panelSchema?.type === "gauge" ||
           yAxisKeys.some((key: string) => !isMissing(getDataValue(item, key)))) &&
         breakDownKeys.every((key: string) => !isMissing(getDataValue(item, key)))
       );
@@ -537,7 +540,7 @@ export function buildSQLContext(
       padding: [8, 12],
       extraCssText:
         // eslint-disable-next-line local/no-hardcoded-px -- ECharts serialises this into its own container — no CSS cascade resolves rem
-        "max-height: 200px; overflow: auto; max-width: 400px; user-select: text; scrollbar-width: thin; scrollbar-color: rgba(128,128,128,0.5) transparent; border-radius: 8px !important; box-shadow: 0 4px 16px rgba(0,0,0,0.12) !important;",
+        "max-height: 200px; overflow: auto; max-width: 400px; white-space: normal; overflow-wrap: anywhere; user-select: text; scrollbar-width: thin; scrollbar-color: rgba(128,128,128,0.5) transparent; border-radius: 8px !important; box-shadow: 0 4px 16px rgba(0,0,0,0.12) !important;",
       axisPointer: {
         type: "cross",
         label: {
@@ -630,21 +633,14 @@ export function buildSQLContext(
           name?.forEach((it: any) => {
             // if value is not null, show in tooltip
             if (it.value != null) {
-              // check if the series is the current series being hovered
-              // if have than bold it
-              if (it?.seriesName == hoveredSeriesState?.value?.hoveredSeriesName)
-                hoverText.push(
-                  `<strong>${it.marker} ${escapeHtml(seriesOverrides.displayName(it.seriesName))} : ${escapeHtml(
-                    seriesOverrides.formatValue(tooltipPointValue(it.value), it.seriesName),
-                  )} </strong>`,
-                );
-              // else normal text
-              else
-                hoverText.push(
-                  `${it.marker} ${escapeHtml(seriesOverrides.displayName(it.seriesName))} : ${escapeHtml(
-                    seriesOverrides.formatValue(tooltipPointValue(it.value), it.seriesName),
-                  )}`,
-                );
+              hoverText.push(
+                tooltipRow({
+                  marker: it.marker,
+                  name: seriesOverrides.displayName(it.seriesName),
+                  value: seriesOverrides.formatValue(tooltipPointValue(it.value), it.seriesName),
+                  strong: it?.seriesName == hoveredSeriesState?.value?.hoveredSeriesName,
+                }),
+              );
             }
           });
 

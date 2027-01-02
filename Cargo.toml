@@ -368,7 +368,7 @@ futures-util = "0.3.31"
 http-auth-basic = "0.3"
 jemalloc_pprof = { version = "0.8", features = ["symbolize", "flamegraph"] }
 jsonwebtoken = { version = "10.3", features = ["aws_lc_rs"] }
-maxminddb = "0.27"
+maxminddb = "0.34"
 mime = "0.3.17"
 mime_guess = "2.0"
 multer = "3.1"
@@ -412,7 +412,6 @@ async-nats = { version = "0.53", default-features = false, features = [
     "service",
     "aws-lc-rs",
     "jetstream",
-    "nkeys",
     "crypto",
     "object-store",
     "kv",
@@ -446,10 +445,11 @@ aws-smithy-types = { version = "1", features = ["http-body-1-x"] }
 base64 = "0.22"
 bytes = "1.11"
 byteorder = "1.5"
-chromiumoxide = { git = "https://github.com/mattsse/chromiumoxide", features = [
-    "tokio-runtime",
-    "_fetcher-rusttls-tokio",
-], default-features = false, rev = "6f2392f78ae851e2acf33df8e9764cc299d837db" }
+chromiumoxide = { version = "0.9.1", default-features = false, features = [
+    "fetcher",
+    "rustls",
+    "zip0",
+] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 chrono-tz = "0.10"
 collapse = "0.1.2"
@@ -558,7 +558,7 @@ reqwest = { version = "0.13", default-features = false, features = [
     "form",
     "multipart",
 ] }
-rquickjs = { version = "0.11.0", features = ["array-buffer", "classes"] }
+rquickjs = { version = "0.15.0", features = ["array-buffer", "classes"] }
 rustls = { version = "0.23.46", default-features = false, features = [
     "std",
     "tls12",
@@ -628,8 +628,8 @@ tracing-subscriber = { version = "0.3.22", features = [
 unicode-normalization = "0.1.25"
 url = "2.5"
 urlencoding = "2.1"
-utoipa = { version = "5.4", features = ["axum_extras", "openapi_extensions"] }
-utoipa-swagger-ui = { version = "9", features = ["axum", "vendored"] }
+utoipa = { version = "6.0", features = ["axum_extras", "openapi_extensions"] }
+utoipa-swagger-ui = { version = "10.0", features = ["axum", "vendored"] }
 uuid = { version = "1.20", features = ["v7"] }
 vector-enrichment = { version = "0.1.0", package = "enrichment", git = "https://github.com/openobserve/vector", branch = "branch-v0.54" }
 vrl = { version = "0.31", features = [

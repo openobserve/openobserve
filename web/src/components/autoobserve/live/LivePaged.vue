@@ -256,6 +256,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 {{ insightCtaLabel(t, "openInLogs") }}
               </OButton>
               <OButton
+                v-if="entry.row.copy.page?.coveredBy"
+                variant="ghost-primary"
+                size="xs"
+                data-test="autoobserve2-paged-covering"
+                @click="router.push(incidentLink(org, entry.row.copy.page.coveredBy))"
+              >
+                {{ copy.openCovering }}
+              </OButton>
+              <OButton
                 v-if="entry.row.copy.page?.routing"
                 variant="outline"
                 size="xs"

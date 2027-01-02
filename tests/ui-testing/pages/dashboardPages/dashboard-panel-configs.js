@@ -7,6 +7,9 @@ import { SELECTORS, visibleOnly } from "./dashboard-selectors.js";
 // Footer copy "{start}-{end} of {total}".
 const ROW_COUNT_RANGE = /^\s*(\d+)-(\d+) of (\d+)\s*$/;
 
+const PIE_LEGEND_VALUES = ["value", "percent"];
+export const SERIES_LEGEND_VALUES = ["min", "max", "mean", "last"];
+
 export default class DashboardPanelConfigs {
   constructor(page) {
     this.page = page;
@@ -347,8 +350,10 @@ export default class DashboardPanelConfigs {
     this.legendWidthUnitInactive = page.locator('[data-test="dashboard-config-legend-width-unit-inactive"]');
     this.legendHeightUnitActive = page.locator('[data-test="dashboard-config-legend-height-unit-active"]');
     this.legendHeightUnitInactive = page.locator('[data-test="dashboard-config-legend-height-unit-inactive"]');
-    // Pie/donut only: multi-select toggle group with "value" and "percent" items
+    // Multi-select dropdown; a pie or donut offers "value" and "percent"
     this.legendValues = page.locator('[data-test="dashboard-config-legend-values"]');
+    this.legendValuesTrigger = page.locator('[data-test="dashboard-config-legend-values-trigger"]');
+    this.legendTable = page.locator('[data-test="dashboard-legend-table"]');
 
     // Gauge & Maps
     this.geomapRenderer = page.locator('[data-test="dashboard-geomap-renderer"]');
@@ -395,6 +400,7 @@ export default class DashboardPanelConfigs {
     this.geoLonLabel = page.locator('[data-test="dashboard-config-geo-lon-label"]');
     this.geoWeightLabel = page.locator('[data-test="dashboard-config-geo-weight-label"]');
     this.mapsNameLabel = page.locator('[data-test="dashboard-config-maps-name-label"]');
+    this.mapsNameLabelField = this.mapsNameLabel.locator('[data-test$="-field"]');
     this.promqlLegend = page.locator('[data-test="dashboard-config-promql-legend"]');
     this.addQueryBtn = page.locator('[data-test="dashboard-panel-query-tab-add"]');
     this.promqlSeriesLimit = page.locator('[data-test="dashboard-config-promql-series-limit"]');
@@ -484,6 +490,17 @@ export default class DashboardPanelConfigs {
     await this.scrollSidebarToElement(this.mapRoam);
     await this.mapRoam.click();
   }
+
+  async expectMapRoam(enabled) {
+    await this.scrollSidebarToElement(this.mapRoam);
+    await expect(this.mapRoamBtn).toHaveAttribute("aria-checked", String(enabled));
+  }
+
+  /** Sets which PromQL label holds the country name. */
+  async setMapsNameLabel(label) {
+    await this.scrollSidebarToElement(this.mapsNameLabel);
+    await this.mapsNameLabelField.fill(label);
+  }
   async _clickVirtualOption(dataTestParent, label) {
     const option = this.page.locator(
       `[data-test="${dataTestParent}-option"][data-test-label="${label}"]`
@@ -543,30 +560,46 @@ export default class DashboardPanelConfigs {
   }
 
   /**
-   * Legend values toggle item for a pie/donut panel.
-   * @param {"value"|"percent"} key - the item's value, carried in data-test-label
+   * Legend values option of a pie/donut panel; rendered only while the dropdown is open.
+   * @param {"value"|"percent"} key
    */
   getLegendValuesOption(key) {
     return this.page.locator(
-      `[data-test="dashboard-config-legend-values-option"][data-test-label="${key}"]`
+      `[data-test="dashboard-config-legend-values-option"][data-test-value="${key}"]`
     );
   }
 
   /**
-   * Bring the Legend values toggle group to exactly the given selection.
-   * Clicks only the items whose state differs, then waits for each to reflect it.
-   * @param {Array<"value"|"percent">} keys - items that should end up pressed
+   * Bring the Legend values dropdown to exactly the given selection.
+   * @param {string[]} keys - values that should end up picked
+   * @param {string[]} offered - values the chart type offers
    */
-  async setLegendValues(keys) {
+  async setLegendValues(keys, offered = PIE_LEGEND_VALUES) {
     await this.scrollSidebarToElement(this.legendValues);
-    for (const key of ["value", "percent"]) {
-      const option = this.getLegendValuesOption(key);
-      const wanted = keys.includes(key) ? "on" : "off";
-      if ((await option.getAttribute("data-state")) !== wanted) {
-        await option.click();
+    const picked = async () =>
+      ((await this.legendValuesTrigger.getAttribute("data-test-selected-value")) ?? "")
+        .split(",")
+        .filter(Boolean);
+    await this.legendValuesTrigger.click();
+    for (const key of offered) {
+      if ((await picked()).includes(key) !== keys.includes(key)) {
+        await this.getLegendValuesOption(key).click();
       }
-      await expect(option).toHaveAttribute("data-state", wanted, { timeout: 5000 });
     }
+    await this.page.keyboard.press("Escape");
+    await this.expectLegendValuesSelected(keys, offered);
+  }
+
+  /**
+   * Assert the legend table beside or below the chart has exactly these columns and at least one series.
+   * @param {string[]} headers - column headers in order
+   */
+  async expectLegendTable(headers) {
+    await expect(this.legendTable).toBeVisible();
+    await expect(this.legendTable.locator("thead th")).toHaveText(headers);
+    await expect(
+      this.legendTable.locator('[data-test="dashboard-legend-table-name"]').first()
+    ).toBeVisible();
   }
 
   /** Flip the Show Legends switch. */
@@ -575,17 +608,21 @@ export default class DashboardPanelConfigs {
   }
 
   /**
-   * Assert the Legend values control is shown (both items) or absent.
+   * Assert the Legend values dropdown is shown with the given options, or absent.
    * @param {boolean} visible
+   * @param {string[]} offered - values the chart type offers
    */
-  async expectLegendValuesVisible(visible = true) {
+  async expectLegendValuesVisible(visible = true, offered = PIE_LEGEND_VALUES) {
     if (!visible) {
       await expect(this.legendValues).toBeHidden();
       return;
     }
     await this.scrollSidebarToElement(this.legendValues);
-    await expect(this.getLegendValuesOption("value")).toBeVisible();
-    await expect(this.getLegendValuesOption("percent")).toBeVisible();
+    await this.legendValuesTrigger.click();
+    for (const key of offered) {
+      await expect(this.getLegendValuesOption(key)).toBeVisible();
+    }
+    await this.page.keyboard.press("Escape");
   }
 
   /**
@@ -601,17 +638,16 @@ export default class DashboardPanelConfigs {
   }
 
   /**
-   * Assert the Legend values toggle group shows exactly the given selection.
-   * @param {Array<"value"|"percent">} keys - items expected to be pressed
+   * Assert the Legend values dropdown holds exactly the given selection.
+   * @param {string[]} keys - values expected to be picked
+   * @param {string[]} offered - values the chart type offers
    */
-  async expectLegendValuesSelected(keys) {
+  async expectLegendValuesSelected(keys, offered = PIE_LEGEND_VALUES) {
     await this.scrollSidebarToElement(this.legendValues);
-    for (const key of ["value", "percent"]) {
-      await expect(this.getLegendValuesOption(key)).toHaveAttribute(
-        "data-state",
-        keys.includes(key) ? "on" : "off"
-      );
-    }
+    await expect(this.legendValuesTrigger).toHaveAttribute(
+      "data-test-selected-value",
+      offered.filter((key) => keys.includes(key)).join(",")
+    );
   }
 
   // Select chart alignment ("Auto" | "Left" | "Center"). Same OToggleGroup shape as

@@ -283,7 +283,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import ORefreshAge from "@/lib/core/RefreshButton/ORefreshAge.vue";
@@ -345,6 +346,7 @@ const SCOPES: BudgetScope[] = ["agent", "feature", "oneUser", "user", "model", "
 const { t } = useI18nTyped();
 const store = useStore();
 const router = useRouter();
+const route = useRoute();
 const { getStream } = useStreams(t);
 const { executeQuery } = useLLMStreamQuery();
 // The spend reads, apart from the dialog's value lookups, so Cancel stops only the page load.
@@ -377,6 +379,8 @@ const unpricedTraces = ref(0);
 const forbidden = ref<ForbiddenState>(false);
 // Set once the stream list is read: the org has no LLM trace stream to budget.
 const streamsLoaded = ref(false);
+// Set once the budgets folder and its alert list are read, or refused.
+const folderRead = ref(false);
 const noStream = computed(() => streamsLoaded.value && !availableStreams.value.length);
 // The gaps page must use the banner's month; its 24h default missed older unpriced calls.
 const unpricedWindow = ref<TimeWindow | null>(null);
@@ -545,6 +549,7 @@ async function reload() {
   streamsLoaded.value = true;
   loading.value = true;
   forbidden.value = false;
+  folderRead.value = false;
   try {
     const id = await folderId(false);
     budgetFolder.value = id;
@@ -552,6 +557,7 @@ async function reload() {
       ? ((await alertsService.listByFolderId(1, 500, "name", false, "", org(), id)).data?.list ??
         [])
       : [];
+    if (mine === reloadSeq) folderRead.value = true;
     const defs = mergeLegacyBudgets(
       (
         await Promise.all(
@@ -598,6 +604,7 @@ async function reload() {
     if (mine !== reloadSeq) return;
     // Budgets live in an alert folder: without access to it there is nothing to list or create.
     const denied = forbiddenState(e);
+    folderRead.value = true;
     if (!denied) throw e;
     forbidden.value = denied;
     rows.value = [];
@@ -750,4 +757,24 @@ async function remove(row: Row) {
 }
 
 onMounted(reload);
+
+// The New button stays disabled until a stream and the folder read are known, so the pick waits for both.
+const addPending = ref(false);
+watchPaletteAdd(
+  router,
+  () => route.query,
+  () => (addPending.value = true),
+  {
+    routeName: () => route.name,
+  },
+);
+watch(
+  [addPending, streamsLoaded, folderRead],
+  ([pending, streams, folder]) => {
+    if (!pending || !streams || !folder) return;
+    addPending.value = false;
+    if (!noStream.value && !forbidden.value) void openNew();
+  },
+  { immediate: true },
+);
 </script>

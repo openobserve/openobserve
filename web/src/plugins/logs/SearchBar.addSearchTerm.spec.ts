@@ -155,6 +155,17 @@ describe("SearchBar — adding a filter term to the query", () => {
       wrapper.vm.searchObj.data.query = base;
       expect(await addFilterTerm(filter)).toBe(`${base} AND ${qualified}`);
     });
+
+    it("qualifies a field of the second stream with that stream", async () => {
+      const { data } = wrapper.vm.searchObj;
+      data.stream.selectedStreamFields = [
+        { name: "k", streams: ["a", "b"] },
+        { name: "only_b", streams: ["b"] },
+      ];
+      data.query = base;
+      expect(await addFilterTerm("only_b = 'v'")).toBe(`${base} AND "b".only_b = 'v'`);
+      data.stream.selectedStreamFields = [];
+    });
   });
 
   describe("a field whose name ends another field's name", () => {
@@ -477,7 +488,9 @@ describe("SearchBar — adding a filter term to the query", () => {
 
     it("ANDs a second Exclude on the same field", async () => {
       wrapper.vm.searchObj.data.query = "level != 'a'";
-      expect(await cell("level", "b", "exclude")).toBe("(level != 'a' AND level != 'b')");
+      expect(await cell("level", "b", "exclude")).toBe(
+        "((level != 'a' OR level is null) AND (level != 'b' OR level is null))",
+      );
     });
 
     it("does not add a value already picked", async () => {
@@ -652,6 +665,42 @@ describe("SearchBar — adding a filter term to the query", () => {
       expect(await cell("k8s-pod", "b", "include")).toBe(
         `SELECT * FROM "s" WHERE ("s"."k8s-pod" = 'a' OR "s"."k8s-pod" = 'b')`,
       );
+    });
+  });
+
+  describe("removing a field's filter in SQL mode", () => {
+    const removeField = async (query: string, field: string) => {
+      wrapper.vm.searchObj.meta.sqlMode = true;
+      wrapper.vm.searchObj.data.query = query;
+      wrapper.vm.searchObj.data.editorValue = query;
+      wrapper.vm.searchObj.data.stream.removeFilterField = field;
+      await nextTick();
+      return wrapper.vm.searchObj.data.query;
+    };
+
+    it("removes it from every UNION branch and keeps the other conditions", async () => {
+      expect(
+        await removeField(
+          `SELECT * FROM "a" WHERE level = 'x' UNION ALL SELECT * FROM "b" WHERE code = 1 AND level = 'x' UNION SELECT * FROM "c" WHERE level = 'x'`,
+          "level",
+        ),
+      ).toBe(
+        `SELECT * FROM "a" UNION ALL SELECT * FROM "b" WHERE code = 1 UNION SELECT * FROM "c"`,
+      );
+    });
+
+    it("removes it from a later branch when the first has no WHERE", async () => {
+      expect(
+        await removeField(
+          `SELECT * FROM "a" UNION ALL SELECT * FROM "b" WHERE level = 'x'`,
+          "level",
+        ),
+      ).toBe(`SELECT * FROM "a" UNION ALL SELECT * FROM "b"`);
+    });
+
+    it("leaves a query without a WHERE as typed", async () => {
+      const query = `select * from "a" union all select * from "b"`;
+      expect(await removeField(query, "level")).toBe(query);
     });
   });
 });

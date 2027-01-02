@@ -24,6 +24,7 @@ vi.mock("@/stores", async () => {
   return { default: store };
 });
 import router from "@/test/unit/helpers/router";
+import { b64DecodeUnicode, b64EncodeUnicode } from "@/utils/zincutils";
 import { getFieldsFromQuery } from "@/utils/query/sqlUtils";
 import { searchState } from "@/composables/useLogs/searchState";
 import { useLogsAutoRun } from "@/composables/useLogs/logsAutoRun";
@@ -445,6 +446,24 @@ describe("Logs Index", async () => {
     );
   });
 
+  it("Should write no WHERE for a stream without the excluded field when converting to SQL mode", async () => {
+    const { searchObj } = wrapper.vm;
+    searchObj.data.stream.selectedStream = ["foo", "bar"];
+    searchObj.data.stream.selectedStreamFields = [
+      { name: "shared", streams: ["foo", "bar"] },
+      { name: "foo_only", streams: ["foo"] },
+    ];
+    searchObj.meta.quickMode = false;
+    searchObj.data.query = "(foo_only != 'x' OR foo_only is null)";
+
+    await wrapper.vm.setQuery(true);
+    await flushPromises();
+
+    const [foo, bar] = searchObj.data.query.split(" UNION ALL BY NAME ");
+    expect(foo).toContain("WHERE (foo_only != 'x' OR foo_only is null)");
+    expect(bar.trim()).toBe('SELECT * FROM "bar"');
+  });
+
   describe("search-job page crossing (4a §3.2.2, AC2.11)", () => {
     const prime = () => {
       const { searchObj } = wrapper.vm;
@@ -590,6 +609,11 @@ describe("Logs Index", async () => {
       expect(wrapper.find('[data-test="logs-no-fts-panel"]').text()).toContain(
         "Full-text search fields are not configured for nofts_b",
       );
+
+      wrapper.vm.searchObj.meta.logsVisualizeToggle = "drilldown";
+      await flushPromises();
+      expect(wrapper.find('[data-test="logs-no-fts-panel"]').exists()).toBe(true);
+      wrapper.vm.searchObj.meta.logsVisualizeToggle = "logs";
       wrapper.vm.searchObj.data.freeTextBlocked = null;
     });
 
@@ -766,6 +790,70 @@ describe("Logs Index", async () => {
       } finally {
         queryClient.removeQueries({ queryKey: groupsKey });
       }
+    });
+  });
+
+  describe("interesting fields on a GROUP BY query", () => {
+    const toggle = async (query: string, name: string, isSelected: boolean) => {
+      const { searchObj } = wrapper.vm;
+      const schema = [{ name: "level" }, { name: "host" }];
+      searchObj.data.stream.selectedStream = ["app"];
+      searchObj.data.streamResults = {
+        list: [
+          { name: "app", schema },
+          { name: "app2", schema },
+        ],
+      };
+      searchObj.data.query = query;
+      searchObj.data.editorValue = query;
+      await wrapper.vm.setInterestingFieldInSQLQuery({ name }, isSelected);
+      await flushPromises();
+      return searchObj.data.query;
+    };
+    const grouped = `SELECT level, COUNT(*) FROM "app" GROUP BY level`;
+    const both = `SELECT level, COUNT(*), host FROM "app" GROUP BY level, host`;
+
+    it("adds a picked field to SELECT and GROUP BY", async () => {
+      expect(await toggle(grouped, "host", false)).toBe(both);
+    });
+
+    it("keeps the query when quick mode is enabled before a field is picked", async () => {
+      const { searchObj } = wrapper.vm;
+      searchObj.meta.quickMode = true;
+      searchObj.meta.sqlMode = true;
+      searchObj.data.stream.selectedStream = ["app"];
+      searchObj.data.stream.interestingFieldList = ["service_name", "trace_id"];
+      searchObj.data.query = grouped;
+      wrapper.vm.handleQuickModeChange();
+      expect(searchObj.data.query).toBe(grouped);
+      expect(await toggle(searchObj.data.query, "host", false)).toBe(both);
+    });
+
+    it("removes an unpicked field from SELECT and GROUP BY", async () => {
+      expect(await toggle(both, "host", true)).toBe(grouped);
+      expect(await toggle(grouped, "level", true)).toBe(`SELECT COUNT(*) FROM "app"`);
+    });
+
+    it("selects and groups a field only once", async () => {
+      expect(await toggle(grouped, "level", false)).toBe(grouped);
+    });
+
+    it("keeps an unpicked field grouped while ORDER BY needs it", async () => {
+      expect(await toggle(`${both} ORDER BY host ASC`, "host", true)).toBe(
+        `SELECT level, COUNT(*) FROM "app" GROUP BY level, host ORDER BY host ASC`,
+      );
+    });
+
+    it("adds no GROUP BY to a query without one", async () => {
+      expect(await toggle(`SELECT level FROM "app"`, "host", false)).toBe(
+        `SELECT level, host FROM "app"`,
+      );
+    });
+
+    it("groups the field in each UNION branch that has a GROUP BY", async () => {
+      expect(await toggle(`${grouped} UNION ALL SELECT level FROM "app2"`, "host", false)).toBe(
+        `${both} UNION ALL SELECT level, host FROM "app2"`,
+      );
     });
   });
 
@@ -1057,7 +1145,7 @@ describe("Logs Index", async () => {
     // do not rely on spying internal closures; assert state change
     await wrapper.vm.runQueryFn();
     expect(wrapper.vm.autoRun.engine.currentGeneration("grid")).toMatchObject({
-      reason: "run",
+      reason: "explicit",
       kind: "explicit",
     });
     await flushPromises();
@@ -1466,7 +1554,9 @@ describe("Logs Index", async () => {
 
       it("should sync full SQL on onBuildQueryGenerated when SQL mode is ON", async () => {
         const testQuery = 'SELECT histogram(_timestamp) FROM "logs"';
+        wrapper.vm.searchObj.meta.logsVisualizeToggle = "build";
         wrapper.vm.searchObj.meta.sqlMode = true;
+        await flushPromises();
         wrapper.vm.onBuildQueryGenerated(testQuery);
         await flushPromises();
 
@@ -1474,12 +1564,66 @@ describe("Logs Index", async () => {
       });
 
       it("should sync only WHERE clause on onBuildQueryGenerated when SQL mode is OFF", async () => {
+        wrapper.vm.searchObj.meta.logsVisualizeToggle = "build";
         wrapper.vm.searchObj.meta.sqlMode = false;
         const testQuery = "SELECT histogram(_timestamp) FROM \"logs\" WHERE level = 'ERROR'";
         wrapper.vm.onBuildQueryGenerated(testQuery);
         await flushPromises();
 
         expect(wrapper.vm.searchObj.data.query).toBe("level = 'ERROR'");
+      });
+
+      describe("leaving Visualize", () => {
+        const TYPED = 'SELECT * FROM "logs" LIMIT 5';
+        const GENERATED = 'SELECT histogram(_timestamp) AS x FROM "logs" GROUP BY x';
+        const query = () => wrapper.vm.searchObj.data.query;
+        const open = async () => {
+          wrapper.vm.searchObj.meta.logsVisualizeToggle = "logs";
+          wrapper.vm.searchObj.meta.sqlMode = true;
+          await flushPromises();
+          wrapper.vm.searchObj.data.query = TYPED;
+          wrapper.vm.searchObj.meta.logsVisualizeToggle = "build";
+          await flushPromises();
+          wrapper.vm.onBuildInitialized();
+          await wrapper.vm.onBuildQueryGenerated(GENERATED);
+          expect(query()).toBe(GENERATED);
+        };
+        const leave = async () => {
+          wrapper.vm.searchObj.meta.logsVisualizeToggle = "logs";
+          await flushPromises();
+        };
+
+        it("brings the typed SQL back when the chart was not edited", async () => {
+          await open();
+          await leave();
+          expect(query()).toBe(TYPED);
+          await wrapper.vm.onBuildQueryGenerated(GENERATED);
+          expect(query()).toBe(TYPED);
+        });
+
+        it("puts the typed SQL back in the URL too, so a reload keeps it", async () => {
+          const urlQuery = () =>
+            b64DecodeUnicode(String(router.currentRoute.value.query.query ?? ""));
+          await router.replace({ name: "logs", query: { query: b64EncodeUnicode(GENERATED) } });
+          await open();
+          await leave();
+          expect(urlQuery()).toBe(TYPED);
+          await router.replace({ name: "logs", query: {} });
+        });
+
+        it("keeps the chart's SQL when the chart was edited", async () => {
+          await open();
+          await wrapper.vm.onBuildQueryGenerated(`${GENERATED} LIMIT 9`);
+          await leave();
+          expect(query()).toBe(`${GENERATED} LIMIT 9`);
+        });
+
+        it("keeps the applied SQL", async () => {
+          await open();
+          wrapper.vm.onBuildApply(GENERATED);
+          await flushPromises();
+          expect(query()).toBe(GENERATED);
+        });
       });
 
       it("should not update query if onBuildQueryGenerated receives empty string", async () => {
@@ -1622,11 +1766,14 @@ describe("Logs Index", async () => {
       searchObj.data.stream.streamLists = [{ label: "stream1", value: "stream1" }];
       searchObj.data.query = "";
       searchObj.meta.searchApplied = false;
+      searchObj.meta.resultGrid.showPagination = true;
 
       await wrapper.vm.extractPatternsForCurrentQuery();
       await flushPromises();
 
       expect(searchObj.meta.searchApplied).toBe(true);
+      // A Search run still loading reads this flag to lay out its pages.
+      expect(searchObj.meta.resultGrid.showPagination).toBe(true);
     });
 
     it("consumes the clear-cache flag so the next Search run keeps its cache", async () => {
@@ -1786,7 +1933,10 @@ describe("Logs Index", async () => {
       searchObj.data.streamResults = { list: [] };
       searchObj.loading = true;
       await flushPromises();
-      searchObj.data.queryResults = { hits: withHits ? hits : [] };
+      searchObj.data.queryResults = {
+        hits: withHits ? hits : [],
+        fetched_rows: withHits ? hits.length : 0,
+      };
       searchObj.data.errorMsg = errorMsg;
       searchObj.data.filterErrMsg = filterErrMsg;
       searchObj.meta.searchApplied = searchApplied;
@@ -2293,7 +2443,6 @@ describe("Logs Index", async () => {
       it.each([
         ["the page sent another filter", { pageQuery: "level = 'info'" }],
         ["it covers another range", { query: histogramQuery({ end_time: END + 1 }) }],
-        ["a function reshapes its rows", { query: histogramQuery({ query_fn: "Lg==" }) }],
         ["it failed", { data: histogramData({ errorMsg: "boom" }) }],
       ])("hands nothing over when %s", async (_, options) => {
         await search(options);
@@ -2523,6 +2672,30 @@ describe("Logs Index", async () => {
         true,
       );
       expect(wrapper.find('[data-test="logs-drill-down-apply-search-text"]').exists()).toBe(false);
+
+      // The VRL emptied the page, but the search did find rows.
+      const { searchObj } = wrapper.vm;
+      searchObj.loading = true;
+      await flushPromises();
+      searchObj.data.queryResults = { hits: [], fetched_rows: 50 };
+      searchObj.loading = false;
+      await flushPromises();
+      expect(dashboard().exists()).toBe(true);
+
+      // It stays mounted while the search runs again.
+      searchObj.loading = true;
+      searchObj.data.queryResults = {};
+      await flushPromises();
+      expect(dashboard().exists()).toBe(true);
+
+      // A stream switch empties the results but keeps the page number.
+      searchObj.data.resultGrid.currentPage = 2;
+      searchObj.data.queryResults = { hits: [] };
+      searchObj.loading = false;
+      await flushPromises();
+      expect(dashboard().exists()).toBe(false);
+      expect(wrapper.find('[data-test="logs-drill-down-apply-search-text"]').exists()).toBe(true);
+      searchObj.data.resultGrid.currentPage = 1;
     });
 
     it("shows Search cancelled, not no-events, when the run was cancelled before any rows", async () => {
@@ -2807,15 +2980,14 @@ describe("Logs Index", async () => {
 
       it.each([
         ["include", "level = ''"],
-        ["exclude", "level != ''"],
-      ])("%ss an empty string as an empty string, not NULL", async (type, expected) => {
+        ["exclude", "(level != '' OR level is null)"],
+      ])("%ss an empty string by its exact value", async (type, expected) => {
         await enterDrillDown();
         wrapper.vm.searchObj.data.query = "";
 
         await act({ type, field: "level", raw: "" });
 
-        expect(wrapper.vm.searchObj.data.query).toContain(expected);
-        expect(wrapper.vm.searchObj.data.query).not.toMatch(/null/i);
+        expect(wrapper.vm.searchObj.data.query).toBe(expected);
       });
 
       it("excludes a missing value as IS NOT NULL", async () => {

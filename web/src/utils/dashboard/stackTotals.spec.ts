@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
+import { tooltipText } from "@/test/unit/helpers/tooltipText";
 import { fitAxisBoundsToStacks, fitStackedAxisBounds, stackTotalRows } from "./stackTotals";
 import { createSeriesOverrideLookup, toSeriesOverrideEntry } from "./seriesOverrides";
 import { convertMultiSQLData } from "./convertSQLData";
@@ -27,7 +28,9 @@ const param = (seriesIndex: number, seriesName: string, value: unknown) => ({
   value,
 });
 const rows = (type: string, params: any[], series: any[], cfg: any = config) =>
-  stackTotalRows(type, params, series, createSeriesOverrideLookup(cfg), (p) => p.value);
+  stackTotalRows(type, params, series, createSeriesOverrideLookup(cfg), (p) => p.value).map(
+    tooltipText,
+  );
 
 describe("stackTotalRows", () => {
   const twoInOneStack = [{ stack: "s" }, { stack: "s" }];
@@ -257,7 +260,9 @@ describe("tooltip totals in rendered options", () => {
       data: value,
     });
     const html = options.tooltip.formatter([point("api", 200), point("web", 300)]);
-    expect(html).toBe("/a <br/> <strong>Total : 500ms</strong><br/> web : 300ms<br/> api : 200ms");
+    expect(tooltipText(html)).toBe(
+      "/a <br/> <strong>Total : 500ms</strong><br/>web : 300ms<br/>api : 200ms",
+    );
   });
 
   it("SQL area-stacked on categories", async () => {
@@ -271,7 +276,7 @@ describe("tooltip totals in rendered options", () => {
       data: value,
     });
     const html = options.tooltip.formatter([point("api", 200), point("web", 300)]);
-    expect(html).toContain("<strong>Total : 500ms</strong>");
+    expect(tooltipText(html)).toContain("<strong>Total : 500ms</strong>");
   });
 
   it.each(["stacked", "area-stacked"])("SQL %s on time", async (type) => {
@@ -284,7 +289,7 @@ describe("tooltip totals in rendered options", () => {
       value: [TIMES[0], value],
     });
     const html = options.tooltip.formatter([point("api", 200), point("web", 300)]);
-    expect(html).toContain("<strong>Total : 500ms</strong>");
+    expect(tooltipText(html)).toContain("<strong>Total : 500ms</strong>");
   });
 
   it("SQL bar on time: no total", async () => {
@@ -293,7 +298,7 @@ describe("tooltip totals in rendered options", () => {
       { seriesName: "api", seriesIndex: 0, marker: "", data: [TIMES[0], 200], value: [] },
       { seriesName: "web", seriesIndex: 1, marker: "", data: [TIMES[0], 300], value: [] },
     ]);
-    expect(html).not.toContain("Total");
+    expect(tooltipText(html)).not.toContain("Total");
   });
 
   const promTimes = [1704067200, 1704067800];
@@ -341,7 +346,10 @@ describe("tooltip totals in rendered options", () => {
       { seriesName: "api", seriesIndex: indexOf(options, "api"), axisValue: "t", value: 200 },
       { seriesName: "web", seriesIndex: indexOf(options, "web"), axisValue: "t", value: 300 },
     ]);
-    expect(html.split("<br/>").slice(0, 2)).toEqual(["t", "<strong>Total : 500ms</strong>"]);
+    expect(tooltipText(html).split("<br/>").slice(0, 2)).toEqual([
+      "t",
+      "<strong>Total : 500ms</strong>",
+    ]);
   });
 
   it("PromQL stacked: an unset decimals formats the total like the rows", async () => {
@@ -361,8 +369,8 @@ describe("tooltip totals in rendered options", () => {
       { seriesName: "api", seriesIndex: indexOf(options, "api"), axisValue: "t", value: 200 },
       { seriesName: "web", seriesIndex: indexOf(options, "web"), axisValue: "t", value: 300 },
     ]);
-    expect(html).toContain("<strong>Total : 500.00</strong>");
-    expect(html).toContain("api: 200.00");
+    expect(tooltipText(html)).toContain("<strong>Total : 500.00</strong>");
+    expect(tooltipText(html)).toContain("api : 200.00");
   });
 
   it("PromQL area-stacked: the total counts the rows past the tooltip row cap", async () => {
@@ -397,8 +405,8 @@ describe("tooltip totals in rendered options", () => {
       value: [promTimes[0] * 1000, i + 1],
     }));
     const html = options.tooltip.formatter(params);
-    expect(html).toContain("<strong>Total : 78ms</strong>");
-    expect(html).toContain("+2 more");
+    expect(tooltipText(html)).toContain("<strong>Total : 78ms</strong>");
+    expect(tooltipText(html)).toContain("+2 more");
   });
 
   it("PromQL area-stacked", async () => {
@@ -411,7 +419,7 @@ describe("tooltip totals in rendered options", () => {
       value: [promTimes[0] * 1000, value],
     });
     const html = options.tooltip.formatter([point("api", 200), point("web", 300)]);
-    expect(html).toContain("<strong>Total : 500ms</strong>");
+    expect(tooltipText(html)).toContain("<strong>Total : 500ms</strong>");
   });
 
   it("area-stacked time shift: the tooltip totals each period apart", async () => {
@@ -434,9 +442,9 @@ describe("tooltip totals in rendered options", () => {
       point("api (1 day ago)", 800),
       point("web (1 day ago)", 1200),
     ]);
-    expect(html).toContain("<strong>Total : 500ms</strong>");
-    expect(html).toContain("<strong>Total (1 day ago) : 2s</strong>");
-    expect(html).not.toContain(": 2.5s");
+    expect(tooltipText(html)).toContain("<strong>Total : 500ms</strong>");
+    expect(tooltipText(html)).toContain("<strong>Total (1 day ago) : 2s</strong>");
+    expect(tooltipText(html)).not.toContain(": 2.5s");
   });
 });
 

@@ -532,6 +532,22 @@ describe("legendBuilder", () => {
       expect(names.get(metrics[0])).toBe('{"job":"api","handler":"/healthz"}');
     });
 
+    it("names a lone series with one non-identity label by its value", () => {
+      const metrics = [{ server: "auth-service" }];
+
+      const names = buildPromqlSeriesNames([{ metrics }]);
+
+      expect(names.get(metrics[0])).toBe("auth-service");
+    });
+
+    it("leaves a lone series whose only label is __name__ as JSON", () => {
+      const metrics = [{ __name__: "test_metric" }];
+
+      const names = buildPromqlSeriesNames([{ metrics }]);
+
+      expect(names.get(metrics[0])).toBe('{"__name__":"test_metric"}');
+    });
+
     it("leaves a templated query to its own template", () => {
       const metrics = [{ pod: "api-1", container: "app" }];
 

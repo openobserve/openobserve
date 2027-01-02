@@ -1771,6 +1771,44 @@ describe("usePanelDataLoader", () => {
     });
   });
 
+  describe("Refresh cache & reload on a PromQL panel", () => {
+    it.each([
+      { refresh: true, useCache: false },
+      { refresh: false, useCache: undefined },
+    ])("sends use_cache=$useCache when the flag is $refresh", async ({ refresh, useCache }) => {
+      const payloads: any[] = [];
+      streamOverride = (payload) => {
+        payloads.push(payload);
+        return "held-stream";
+      };
+      const loader = usePanelDataLoader(
+        ref({ id: "p", type: "line", queryType: "promql", queries: [{ query: "up", config: {} }] }),
+        createMockSelectedTimeObj({
+          start_time: new Date(Date.now() - 3600000),
+          end_time: new Date(),
+        }),
+        createMockVariablesData(),
+        ref({ offsetWidth: 1000 }),
+        ref(true), // forceLoad
+        ref("dashboards"),
+        ref("test-dashboard"),
+        ref("test-folder"),
+        ref(null), // reportId
+        ref(null), // runId
+        ref(null), // tabId
+        ref(null), // tabName
+        ref(null), // searchResponse
+        ref(false), // is_ui_histogram
+        ref(null), // dashboardName
+        ref(null), // folderName
+        ref(refresh), // shouldRefreshWithoutCache
+      );
+      await loader.loadData();
+
+      expect(payloads.map((payload) => payload.use_cache)).toEqual([useCache]);
+    });
+  });
+
   describe("switching a PromQL heatmap to whole histograms", () => {
     const reloadsAfterSwitch = async (uniqueSeriesSeen: number, queryType = "promql") => {
       shouldRequireApiCall = false;

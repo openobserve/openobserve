@@ -694,9 +694,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
             <ODropdownItem
               data-test="logs-search-bar-download-custom-range-btn"
-              :disabled="isDownloadDisabled || !!customRangeReason"
+              :disabled="!!customRangeReason"
               focusable-unavailable
-              :description="customRangeReason || downloadReason || customRangeNote"
+              :description="customRangeReason || customRangeNote"
               @select="toggleCustomDownloadDialog"
             >
               <template #icon-left>
@@ -1789,6 +1789,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :title="t('search.deleteSavedView')"
       message-keypath="search.deleteSavedViewConfirm"
       :message-name="deleteViewName"
+      :ok-label="t('common.delete')"
+      focus-cancel
       ok-variant="destructive"
       @update:ok="confirmDeleteSavedViews"
       @update:cancel="confirmDelete = false"
@@ -1870,6 +1872,7 @@ import {
   type RestoreTime,
 } from "@/utils/queryHistory/recentSearches";
 import { openRecentOnItsPage } from "@/utils/queryHistory/routes";
+import { useRecentSearchesIntent } from "@/composables/queryHistory/recentSearchesIntent";
 import {
   isUntouchedLogsQuery,
   logsExampleQueries,
@@ -1932,7 +1935,9 @@ import { allSelectionFieldsHaveAlias } from "@/utils/query/visualizationUtils";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { isExplainQuery } from "@/utils/query/sqlUtils";
 import { applyDownloadRange, partialDownloadReason } from "@/utils/logs/downloadRange";
+import { searchFoundRows } from "@/utils/logs/searchOutcome";
 import { isSchemaBackedField } from "@/utils/logs/interestingFields";
+import { sqlSourcesFromAst } from "@/utils/logs/sqlSources";
 import {
   appendConjunct,
   looksLikeSqlStatement,
@@ -1943,7 +1948,11 @@ import { useFreeTextPreview } from "@/composables/useLogs/useFreeTextPreview";
 import { useSqlEditorDiagnostics } from "@/composables/useSqlEditorDiagnostics";
 import { setFieldTypeOf } from "@/utils/query/sqlDiagnostics";
 import { useVrlPlaceholder } from "@/composables/useVrlPlaceholder";
-import { logsUtils, removeFieldFromWhereAST } from "@/composables/useLogs/logsUtils";
+import {
+  logsUtils,
+  hasWhereInAnyBranch,
+  removeFieldFromQueryAST,
+} from "@/composables/useLogs/logsUtils";
 import { searchState } from "@/composables/useLogs/searchState";
 import {
   getVisualizationConfig,
@@ -2112,7 +2121,7 @@ export default defineComponent({
       this.deleteSavedViews();
     },
     toggleCustomDownloadDialog() {
-      if (this.blockWithReason(this.customRangeReason || this.downloadReason)) return;
+      if (this.blockWithReason(this.customRangeReason)) return;
       this.customDownloadDialog = true;
     },
     downloadRangeData() {
@@ -2615,7 +2624,6 @@ export default defineComponent({
     const searchInspectDialog = ref(false);
     const searchInspectTraceId = ref("");
     let confirmCallback;
-    let streamName = "";
 
     const dateTimeRef = ref(null);
     const {
@@ -2928,7 +2936,7 @@ export default defineComponent({
               variant: "info",
             });
             searchObj.meta.jobId = "";
-            searchObj.data.queryResults.hits = [];
+            searchObj.data.queryResults = { hits: [] };
             // getQueryData(false);
           }
         }
@@ -3030,6 +3038,56 @@ export default defineComponent({
           ? new Set<string>(entry.schema.map((field: any) => field.name))
           : undefined;
       },
+    };
+
+    const isListedStream = (name: string) =>
+      searchObj.data.streamResults.list.some((stream: any) => stream.name === name);
+
+    // What a typed JOIN selected and the histogram it turned off, so removing a stream from it undoes both.
+    let typedJoin: { streams: string; histogram: boolean } | null = null;
+    // Column updates sort the selection in place, so its order says nothing.
+    const selectionKey = () => [...searchObj.data.stream.selectedStream].sort().join();
+    const isTypedJoinSelected = () => selectionKey() === typedJoin?.streams;
+
+    // Only listed names are taken: the parser loses quoting, so anything else keeps the selection.
+    const followSourceStreams = (parsedQuery: unknown) => {
+      const streamType = searchObj.data.stream.streamType || "logs";
+      const { sources, resolved } = sqlSourcesFromAst(parsedQuery, streamType);
+      const selected = searchObj.data.stream.selectedStream;
+      const streams = sources.filter((name) => selected.includes(name) || isListedStream(name));
+      searchObj.data.filterErrMsg = "";
+
+      const removed = isTypedJoinSelected() && streams.length < selected.length;
+      if (resolved && (removed || streams.some((name) => !selected.includes(name)))) {
+        searchObj.data.stream.selectedStream = streams;
+        onStreamChange(searchObj.data.query, { origin: "editor" });
+      }
+    };
+
+    const followJoinStreams = (parsedQuery: unknown) => {
+      const before = selectionKey();
+      const histogram = typedJoin?.histogram || searchObj.meta.showHistogram;
+      followSourceStreams(parsedQuery);
+      const streams = selectionKey();
+      if (streams !== before) typedJoin = { streams, histogram };
+    };
+
+    const followFromStream = (name?: string) => {
+      const wasJoin = isTypedJoinSelected();
+      if (!name || (searchObj.data.stream.selectedStream.includes(name) && !wasJoin)) return;
+      searchObj.data.filterErrMsg = "";
+
+      if (isListedStream(name)) {
+        if (wasJoin && typedJoin?.histogram) searchObj.meta.showHistogram = true;
+        typedJoin = null;
+        searchObj.data.stream.selectedStream = [name];
+        onStreamChange(searchObj.data.query, { origin: "editor" });
+      } else {
+        searchObj.data.stream.selectedStream = [];
+        searchObj.data.stream.selectedStreamFields = [];
+        // Distinct from "no stream picked yet": the query names a stream that does not exist.
+        searchObj.data.filterErrMsg = t("logs.searchBar.streamNotFoundInQuery", { stream: name });
+      }
     };
 
     const updateQueryValue = (value: string, origin?: { fromUser?: boolean }) => {
@@ -3178,48 +3236,20 @@ export default defineComponent({
           }
 
           if (parsedQuery?.from?.length > 0) {
-            //this condition is to handle the with queries so for WITH queries the table name is not present in the from array it will be there in the with array
-            //the table which is there in from array is the temporary array
-            const tableName: string = !parsedQuery.with
-              ? parsedQuery.from[0].table || parsedQuery.from[0].expr?.ast?.from?.[0]?.table
-              : "";
-            if (
-              !searchObj.data.stream.selectedStream.includes(tableName) &&
-              tableName !== streamName
-            ) {
-              let streamFound = false;
-              searchObj.data.stream.selectedStream = [];
-              searchObj.data.filterErrMsg = "";
-
-              streamName = tableName;
-              searchObj.data.streamResults.list.forEach((stream) => {
-                if (stream.name == streamName) {
-                  streamFound = true;
-                  let itemObj = {
-                    label: stream.name,
-                    value: stream.name,
-                  };
-
-                  // searchObj.data.stream.selectedStream = itemObj;
-                  searchObj.data.stream.selectedStream.push(itemObj.value);
-                  onStreamChange(searchObj.data.query, { origin: "editor" });
-                }
-              });
-
-              // Distinct from "no stream picked yet" (LogsNoStreamState): the
-              // query names a specific stream, and the frontend already has the
-              // full stream list, so it can tell the user which name is wrong
-              // instead of falling back to the generic "select a stream" empty
-              // state (which reads as if nothing was ever typed).
-              if (streamFound == false) {
-                searchObj.data.stream.selectedStream = [];
-                searchObj.data.stream.selectedStreamFields = [];
-                if (tableName) {
-                  searchObj.data.filterErrMsg = t("logs.searchBar.streamNotFoundInQuery", {
-                    stream: tableName,
-                  });
-                }
-              }
+            const from = parsedQuery.from[0];
+            const isWith = !!(parsedQuery.with || from.expr?.ast?.with);
+            // A restore sets its own selection, and reselecting would drop its function.
+            const fromUser = origin?.fromUser !== false;
+            const isListedJoin =
+              parsedQuery.from.length > 1 &&
+              parsedQuery.from.every(
+                ({ table }: { table?: string }) => !!table && isListedStream(table),
+              );
+            // A WITH query's outer FROM names a CTE, and a JOIN reads more than its first stream.
+            if (isWith || (isListedJoin && fromUser)) {
+              if (fromUser) (isWith ? followSourceStreams : followJoinStreams)(parsedQuery);
+            } else {
+              followFromStream(from.table || from.expr?.ast?.from?.[0]?.table);
             }
           }
         }
@@ -3231,7 +3261,7 @@ export default defineComponent({
               variant: "info",
             });
             searchObj.meta.jobId = "";
-            searchObj.data.queryResults.hits = [];
+            searchObj.data.queryResults = { hits: [] };
             // getQueryData(false);
           }
         }
@@ -4639,6 +4669,9 @@ export default defineComponent({
     const customRangeReason = computed<I18nText | null>(() => {
       if (autoRun.searchAroundActive()) return t("search.autoRunSearchAroundActive");
       if (!searchObj.meta.executed?.complete) return queryRunReason.value;
+      if (!searchObj.data.stream.selectedStream?.length)
+        return t("logs.searchBar.selectStreamBeforeSchedule");
+      if (!searchFoundRows(searchObj)) return t("logs.searchBar.noDataToDownload");
       return null;
     });
     const downloadNote = computed<I18nText | null>(() =>
@@ -4647,7 +4680,7 @@ export default defineComponent({
         : null,
     );
     const customRangeNote = computed<I18nText | null>(() =>
-      !isDownloadDisabled.value && !customRangeReason.value && autoRun.engine.isResultsStale()
+      !customRangeReason.value && autoRun.engine.isResultsStale()
         ? t("search.queryActions.downloadsLastRun")
         : null,
     );
@@ -4788,6 +4821,7 @@ export default defineComponent({
       recentDrawerRef.value?.show(status);
       return true;
     };
+    useRecentSearchesIntent(router, openRecentSearches);
 
     const restoreRecent = (entry: QueryHistoryEntry, when: RestoreTime, run: boolean) => {
       const orgId = store.state.selectedOrganization.identifier;
@@ -4908,11 +4942,7 @@ export default defineComponent({
         // cancel all the visualize queries
         cancelVisualizeQueries();
 
-        if (
-          searchObj.meta.logsVisualizeDirtyFlag === true ||
-          !Object.hasOwn(searchObj.data?.queryResults, "hits") ||
-          searchObj.data?.queryResults?.hits?.length == 0
-        ) {
+        if (searchObj.meta.logsVisualizeDirtyFlag === true || !searchFoundRows(searchObj)) {
           if (searchObj.meta.sqlMode) {
             searchObj.data.queryResults.aggs = undefined;
           }
@@ -4924,15 +4954,7 @@ export default defineComponent({
         searchObj.meta.logsVisualizeToggle == "patterns"
       ) {
         // Switching from patterns to logs - check if we need to fetch logs
-        const hasLogs =
-          searchObj.data?.queryResults?.hits && searchObj.data.queryResults.hits.length > 0;
-
-        // console.log("[SearchBar] Switching patterns ? logs, hasLogs:", hasLogs);
-
-        // Reset pagination visibility when switching back to logs
-        searchObj.meta.resultGrid.showPagination = true;
-
-        if (!hasLogs) {
+        if (!searchFoundRows(searchObj)) {
           tabRunPending = "tab";
         }
       } else if (
@@ -5023,10 +5045,7 @@ export default defineComponent({
       if (tabRunPending) autoRun.request(tabRunPending);
 
       if (searchObj.meta.logsVisualizeToggle === "logs") {
-        const hasLogs =
-          searchObj.data?.queryResults?.hits && searchObj.data.queryResults.hits.length > 0;
-
-        if (hasLogs) {
+        if (searchFoundRows(searchObj)) {
           searchObj.data.histogram.chartParams.title = getHistogramTitle();
           searchObj.data.histogram.chartParams.titleParts = getHistogramTitleParts();
         }
@@ -5088,6 +5107,26 @@ export default defineComponent({
       () => isNonLogsStream.value && LOGS_ONLY_VIEWS.includes(searchObj.meta.logsVisualizeToggle),
       (stranded) => {
         if (stranded) onLogsVisualizeToggleUpdate("logs");
+      },
+      { immediate: true },
+    );
+
+    // A Command K view pick goes through the toolbar's own handler, so its guards still apply.
+    // The nonce goes first: the handler writes the URL from the current query and would carry it.
+    const ownRouteName = router.currentRoute?.value?.name;
+    watch(
+      () => {
+        const query = router.currentRoute?.value?.query ?? {};
+        return [query.logs_visualize_toggle, query.palette_intent] as const;
+      },
+      async ([view, picked]) => {
+        if (view === undefined || typeof picked !== "string") return;
+        if (router.currentRoute.value.name !== ownRouteName) return;
+        const { palette_intent: _intent, ...rest } = router.currentRoute.value.query;
+        await router.replace({ query: rest });
+        if (view !== searchObj.meta.logsVisualizeToggle && AWAY_TABS.includes(String(view))) {
+          onLogsVisualizeToggleUpdate(view);
+        }
       },
       { immediate: true },
     );
@@ -5595,8 +5634,14 @@ export default defineComponent({
           if (this.searchObj.meta.sqlMode == true) {
             if (unionOps.length === 0 && this.searchObj.data.stream.selectedStream.length > 1) {
               const parsedSQL = this.fnParsedSQL();
-              const streamPrefix: string =
-                parsedSQL.from[0].as != null ? parsedSQL.from[0].as : parsedSQL.from[0].table;
+              const fieldName = getFieldFromExpression(filter);
+              const owners = this.searchObj.data.stream.selectedStreamFields.find(
+                (field: any) => field.name === fieldName,
+              )?.streams;
+              const source =
+                parsedSQL.from.find(({ table }: { table?: string }) => owners?.includes(table)) ??
+                parsedSQL.from[0];
+              const streamPrefix: string = source.as ?? source.table;
               filter = qualifyFieldConditions(filter, streamPrefix);
             }
 
@@ -5652,12 +5697,11 @@ export default defineComponent({
       if (this.searchObj.meta.sqlMode) {
         try {
           const parsed = this.fnParsedSQL();
-          if (parsed?.where) {
-            const newWhere = removeFieldFromWhereAST(parsed.where, fieldName);
-            newValue = this.fnUnparsedSQL({
-              ...parsed,
-              where: newWhere,
-            }).replaceAll("`", '"');
+          if (hasWhereInAnyBranch(parsed)) {
+            newValue = this.fnUnparsedSQL(removeFieldFromQueryAST(parsed, fieldName)).replaceAll(
+              "`",
+              '"',
+            );
           } else {
             newValue = this.searchObj.data.editorValue;
           }

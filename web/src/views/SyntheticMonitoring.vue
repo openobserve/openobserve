@@ -569,6 +569,7 @@ import { statusFromRunClass } from "@/utils/synthetics/runClass";
 import {
   syntheticsCreateRoute,
   syntheticsEditRoute,
+  syntheticsNavContextFromRoute,
   syntheticsResultsRoute,
   statusPageEditRoute,
 } from "@/utils/synthetics/routes";
@@ -579,6 +580,7 @@ import { useConfirmDialog } from "@/composables/useConfirmDialog";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { useListViewState } from "@/composables/useListViewState";
 import { useQueryWriter } from "@/composables/useQueryWriter";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import { useEditorDraftIds } from "@/composables/useEditorDraft";
 import { deleteEditorDraftsFor } from "@/utils/drafts/editorDraftStore";
 import EditorDraftDot from "@/components/common/drafts/EditorDraftDot.vue";
@@ -1260,6 +1262,34 @@ const statusPagesForbidden = ref<ForbiddenState>(false);
 const statusPagesLoaded = ref(false);
 const showCreateStatusPage = ref(false);
 
+// The variable form lives in the Variables tab, which may mount only after the pick.
+const addVariablePending = ref(false);
+const paletteHost = { routeName: () => route.name };
+watchPaletteAdd(
+  router,
+  () => route.query,
+  () => (showCreateStatusPage.value = true),
+  {
+    ...paletteHost,
+    action: "addStatusPage",
+  },
+);
+watchPaletteAdd(
+  router,
+  () => route.query,
+  () => (addVariablePending.value = sectionFromQuery(route.query.section) === "variables"),
+  { ...paletteHost, action: "addVariable" },
+);
+watch(
+  [addVariablePending, variablesTabRef],
+  ([pending, tab]) => {
+    if (!pending || !tab) return;
+    addVariablePending.value = false;
+    tab.addVariable();
+  },
+  { flush: "post" },
+);
+
 async function loadStatusPages() {
   if (!orgIdentifier.value) return;
   statusPagesLoading.value = true;
@@ -1299,7 +1329,16 @@ async function refreshPageHealth(pageId: string) {
 }
 
 const openStatusPageEdit = (page: StatusPageListItem) => {
-  router.push(statusPageEditRoute({ orgIdentifier: orgIdentifier.value }, page.id));
+  router.push(
+    statusPageEditRoute(
+      {
+        orgIdentifier: orgIdentifier.value,
+        // The active folder is empty until the folder list loads.
+        folderId: activeFolderId.value || syntheticsNavContextFromRoute(route).folderId,
+      },
+      page.id,
+    ),
+  );
 };
 
 const onStatusPageCreated = async (page: StatusPageListItem) => {

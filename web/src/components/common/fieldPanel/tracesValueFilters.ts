@@ -35,12 +35,13 @@ const JSON_GET_FUNCTIONS = new Set([
   "json_get_bool",
 ]);
 
-/** Includes OR together, excludes AND together; a single value needs no parentheses. */
+/** Includes OR together, excludes AND together; a single value needs no parentheses. `keepMissing` lets an exclusion keep spans without the field. */
 export const buildTracesValueFilter = (
   fieldName: string,
   include: string[],
   exclude: string[],
   fieldType?: string,
+  keepMissing = false,
 ): string => {
   const name = quoteSqlIdentifierIfNeeded(fieldName);
   // A cell's key is its exact value: a null cell checks null alone, an empty one '' alone.
@@ -63,11 +64,16 @@ export const buildTracesValueFilter = (
   const excluded = collapseBlankRow(exclude).map((value) =>
     isNullValue(value) ? missing("exclude") : condition("!=")(value),
   );
+  const isNullPick = (key: string) =>
+    matchesNull(key) || (cellKeyValue(key) === "" && !mayHoldEmptyString(fieldType));
+  const keepsNull = include.length
+    ? include.some(matchesNull)
+    : keepMissing && !exclude.some(isNullPick);
   return joinValueConditions(
     included,
     excluded,
     "lower",
-    include.some(matchesNull) ? `${name} is null` : undefined,
+    keepsNull ? `${name} is null` : undefined,
   );
 };
 
@@ -132,6 +138,9 @@ export const readTracesActiveFilters = (
   );
 };
 
+// The Traces tab lists a trace when any one span matches, so keeping spans without the field there would exclude nothing.
+const listsSpans = (searchObj: TracesSearchObj) => searchObj.meta.searchMode === "spans";
+
 /** The field's type as the field list knows it, which decides whether its blank row also matches ''. */
 export const tracesFieldType = (searchObj: TracesSearchObj, name: string): string | undefined => {
   const field = (
@@ -157,7 +166,13 @@ export const writeTracesValueFilters = (
     };
     return;
   }
-  const filter = buildTracesValueFilter(name, include, exclude, tracesFieldType(searchObj, name));
+  const filter = buildTracesValueFilter(
+    name,
+    include,
+    exclude,
+    tracesFieldType(searchObj, name),
+    listsSpans(searchObj),
+  );
   if (!filter) return;
   searchObj.data.stream.addToFilterMode = "replace";
   searchObj.data.stream.addToFilter = filter;
@@ -191,6 +206,7 @@ export const addTracesCellFilter = (
       action === "include" ? [value] : [],
       action === "exclude" ? [value] : [],
       tracesFieldType(searchObj, field),
+      listsSpans(searchObj),
     );
     if (!filter) return;
     searchObj.data.stream.addToFilterMode = "append";

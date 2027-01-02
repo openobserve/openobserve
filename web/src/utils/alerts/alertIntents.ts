@@ -20,6 +20,7 @@ import type { ValueCount } from "@/composables/alerts/useStreamDiscovery";
 import type { AnomalyIntervalUnit } from "@/components/anomaly_detection/steps/AnomalyDetectionConfig.schema";
 import { CARD_KIND, resolveCardKind } from "@/utils/metrics/metricDefaults";
 import type { SeriesLabels } from "./promqlNoSeries";
+import { alertMetricType } from "./promqlSamples";
 import { promqlByLabels, sqlGroupByLabels } from "./queryGroupLabels";
 
 export type IntentId =
@@ -1487,6 +1488,6 @@ export function intentAlertName(d: IntentDescription, streamType: string): strin
  * is read as a rate. The Metrics page's own rules decide, so an unknown type keeps its value. */
 export const isCounterLike = (stream: MetricStreamInfo | undefined): boolean => {
   if (!stream) return false;
-  const kind = resolveCardKind(stream.name, stream.metrics_meta?.metric_type);
+  const kind = resolveCardKind(stream.name, alertMetricType(stream.metrics_meta?.metric_type));
   return kind === CARD_KIND.COUNTER_RATE || kind === CARD_KIND.CLASSIC_HISTOGRAM_BUCKETS;
 };

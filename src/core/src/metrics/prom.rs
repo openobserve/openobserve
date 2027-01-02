@@ -15,7 +15,7 @@
 
 use std::{
     borrow::Cow,
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
 };
 
 use bytes::Bytes;
@@ -29,7 +29,7 @@ use config::{
         promql::*,
         search::{Request, default_use_cache},
         self_reporting::usage::UsageType,
-        stream::{StreamParams, StreamPartition, StreamStats, StreamType},
+        stream::{StreamParams, StreamPartition, StreamType},
     },
     utils::{
         flatten::format_label_name_cow,
@@ -47,7 +47,7 @@ use infra::{
     schema::SchemaCache,
 };
 use ingestion_common::IngestUser;
-use promql::utils::absent_label_rejects_all;
+use promql::{ast::value_alias::alias_matchers, utils::absent_label_rejects_all};
 use promql_parser::{label::MatchOp, parser};
 use proto::prometheus_rpc;
 use schema::stream_schema_exists;
@@ -58,9 +58,7 @@ use search_service::{
 
 use super::{
     columnar, ingest,
-    native_histogram::{
-        CLASSIC_HISTOGRAM_SUFFIXES, ExpansionLimits, expand_native_histogram, expands_to_records,
-    },
+    native_histogram::{ExpansionLimits, expand_native_histogram, expands_to_records},
     prom_decode,
 };
 use crate::{
@@ -205,45 +203,15 @@ pub async fn remote_write(
     // an over-long stream is skipped, not failed: a partial-write 400 keeps the rest, unretried
     let mut stream_key_checks = ingest::StreamKeyChecks::default();
 
-    // parse metadata
-    for item in request.metadata {
-        let metric_name = format_stream_name(item.metric_family_name.to_string());
-        if stream_key_checks.violation(org_id, &metric_name).is_some() {
-            continue;
-        }
-        let schema = infra::schema::get(org_id, &metric_name, StreamType::Metrics)
-            .await
-            .unwrap_or_else(|_| Schema::empty());
-        if schema.metadata().contains_key(METADATA_LABEL) {
-            // already has metadata, skip
-            continue;
-        }
-        let metadata = Metadata {
-            metric_family_name: item.metric_family_name.clone(),
-            metric_type: item.r#type().into(),
-            help: item.help.clone(),
-            unit: item.unit.clone(),
-        };
-        let mut extra_metadata: HashMap<String, String> = HashMap::new();
-        extra_metadata.insert(
-            METADATA_LABEL.to_string(),
-            json::to_string(&metadata).unwrap(),
-        );
-        log::info!("Metadata for stream {org_id}/metrics/{metric_name} needs to be updated");
-        if let Err(e) = ::schema::update_stream_metadata(
-            org_id,
-            &metric_name,
-            StreamType::Metrics,
-            extra_metadata,
-        )
-        .await
-        {
-            log::error!("Error updating metadata for stream: {org_id}/{metric_name}, err: {e}");
-        }
-    }
-
     // maybe empty, we can return immediately
     if request.timeseries.is_empty() {
+        store_metadata(
+            org_id,
+            request.metadata,
+            &metric_schema_map,
+            &mut stream_key_checks,
+        )
+        .await;
         ingest::observe_request(WRITE_ENDPOINT, org_id, &start, http::StatusCode::OK);
         return Ok(RemoteWriteOutcome::default());
     }
@@ -415,7 +383,10 @@ pub async fn remote_write(
             columnar::push_label(
                 &mut label_pairs,
                 &mut label_index,
-                (format_label_name_cow(name), Cow::Borrowed(value)),
+                (
+                    metric_label_storage_name(format_label_name_cow(name)),
+                    Cow::Borrowed(value),
+                ),
             );
         }
 
@@ -762,6 +733,15 @@ pub async fn remote_write(
         crate::onboarding::on_user_stream_created(org_id, StreamType::Metrics, &stream_name);
     }
 
+    // a new histogram's streams exist only once the samples of this request are stored
+    store_metadata(
+        org_id,
+        request.metadata,
+        &metric_schema_map,
+        &mut stream_key_checks,
+    )
+    .await;
+
     let outcome = RemoteWriteOutcome::new(total, written, rejection);
     let status = match outcome.rejected {
         Some(_) => http::StatusCode::BAD_REQUEST,
@@ -786,7 +766,12 @@ pub(super) fn sample_timestamp(record: &json::Map<String, json::Value>) -> anyho
         .ok_or_else(|| anyhow::anyhow!("{TIMESTAMP_COL_NAME} is missing or not an integer"))
 }
 
-pub async fn get_metadata(org_id: &str, req: RequestMetadata) -> Result<ResponseMetadata> {
+/// Metadata per metric name, read only from streams `readable` accepts; the limit counts metrics.
+pub async fn get_metadata(
+    org_id: &str,
+    req: RequestMetadata,
+    readable: impl Fn(&str) -> bool,
+) -> Result<ResponseMetadata> {
     if req.limit == Some(0) {
         return Ok(hashbrown::HashMap::new());
     }
@@ -794,17 +779,21 @@ pub async fn get_metadata(org_id: &str, req: RequestMetadata) -> Result<Response
     let stream_type = StreamType::Metrics;
 
     if let Some(metric_name) = req.metric {
-        let schema = infra::schema::get(org_id, &metric_name, stream_type)
-            .await
-            // `db::schema::get` never fails, so it's safe to unwrap
-            .unwrap();
         let mut resp = hashbrown::HashMap::new();
-        if schema != Schema::empty() {
-            resp.insert(
-                metric_name,
-                get_metadata_object(&schema).map_or_else(Vec::new, |obj| vec![obj]),
-            );
-        };
+        let sources = metadata_streams(org_id, &metric_name).await;
+        if let Some(source) = sources.iter().find(|stream| readable(stream)) {
+            let schema = infra::schema::get(org_id, source, stream_type).await?;
+            if schema != Schema::empty() {
+                // delegate rather than parse the blob a second time. The duplicate parse this
+                // replaces had its own `panic!("BUG: failed to parse ...")`, so one corrupt schema
+                // entry took the process down; and a second parser is a second thing to keep in
+                // step with the shared reader, which is where a historically JSON-quoted family
+                // name gets normalised.
+                let metadata = super::get_prom_metadata_from_schema(&schema)
+                    .filter(|metadata| !metadata.is_family_of(&metric_name));
+                resp.insert(metric_name, metadata.into_iter().map(Into::into).collect());
+            }
+        }
         return Ok(resp);
     }
 
@@ -816,54 +805,67 @@ pub async fn get_metadata(org_id: &str, req: RequestMetadata) -> Result<Response
             )))
         }
         Ok(mut stream_schemas) => {
+            // a metric's own stream sorts before its members, so its own metadata wins
             stream_schemas.sort_by(|a, b| a.stream_name.cmp(&b.stream_name));
-            let histogram_summary = stream_schemas
-                .iter()
-                .filter_map(|v| match super::get_prom_metadata_from_schema(&v.schema) {
-                    None => None,
-                    Some(v) => {
-                        if v.metric_type == MetricType::Histogram
-                            || v.metric_type == MetricType::Summary
-                        {
-                            Some(v.metric_family_name)
-                        } else {
-                            None
-                        }
-                    }
-                })
-                .collect::<Vec<_>>();
-            let mut histogram_summary_sub = Vec::with_capacity(histogram_summary.len() * 3);
-            for name in histogram_summary.iter() {
-                histogram_summary_sub.push(format!("{name}_bucket"));
-                histogram_summary_sub.push(format!("{name}_count"));
-                histogram_summary_sub.push(format!("{name}_sum"));
-            }
-            let metric_names = stream_schemas.into_iter().filter_map(|schema| {
-                if histogram_summary_sub.contains(&schema.stream_name) {
-                    None
+            let described = stream_schemas
+                .into_iter()
+                .filter(|v| readable(&v.stream_name))
+                .filter_map(|v| {
+                    let metadata = super::get_prom_metadata_from_schema(&v.schema)?;
+                    Some((v.stream_name, metadata))
+                });
+            // HACK: the implementation returns at most one metadata object per metric.
+            // This differs from Prometheus, which [supports] multiple metadata objects per
+            // metric.
+            //
+            // [supports]: https://prometheus.io/docs/prometheus/latest/querying/api/#querying-metric-metadata
+            let mut metrics = BTreeMap::new();
+            for (stream, metadata) in described {
+                let metric = if metadata.is_family_of(&stream) {
+                    metadata.metric_family_name.clone()
                 } else {
-                    get_metadata_object(&schema.schema).map(|meta| (schema.stream_name, vec![meta]))
-                }
-            });
-            Ok(match req.limit {
-                None => metric_names.collect(),
-                Some(limit) => metric_names.take(limit).collect(),
-            })
+                    stream
+                };
+                metrics.entry(metric).or_insert(metadata);
+            }
+            // a member described before its family was is listed under the family only
+            let members: HashSet<String> = metrics
+                .iter()
+                .filter(|(_, metadata)| metadata.metric_type.is_family())
+                .flat_map(|(metric, _)| family_streams(metric).into_iter().skip(1))
+                .collect();
+            Ok(metrics
+                .into_iter()
+                .filter(|(metric, _)| !members.contains(metric))
+                .take(req.limit.unwrap_or(usize::MAX))
+                .map(|(metric, metadata)| (metric, vec![metadata.into()]))
+                .collect())
         }
     }
 }
 
-// HACK: the implementation returns at most one metadata object per metric.
-// This differs from Prometheus, which [supports] multiple metadata objects per
-// metric.
-//
-// [supports]: https://prometheus.io/docs/prometheus/latest/querying/api/#querying-metric-metadata
-fn get_metadata_object(schema: &Schema) -> Option<MetadataObject> {
-    // delegate rather than parse the blob a second time. The duplicate parse this replaces had
-    // its own `panic!("BUG: failed to parse ...")`, so one corrupt schema entry took the process
-    // down; and a second parser is a second thing to keep in step with the shared reader, which
-    // is where a historically JSON-quoted family name gets normalised.
-    super::get_prom_metadata_from_schema(schema).map(Into::into)
+/// The streams whose stored metadata describes `metric`, its own first; `metric` when none does.
+pub async fn metadata_streams(org_id: &str, metric: &str) -> Vec<String> {
+    let mut streams = vec![];
+    for stream in family_streams(metric) {
+        let schema =
+            infra::schema::get_stream_schema_from_cache(org_id, &stream, StreamType::Metrics).await;
+        let metadata = schema.and_then(|schema| super::get_prom_metadata_from_schema(&schema));
+        if metadata.is_some_and(|m| stream == metric || m.is_family_of(&stream)) {
+            streams.push(stream);
+        }
+    }
+    if streams.is_empty() {
+        streams.push(metric.to_string());
+    }
+    streams
+}
+
+/// The streams a histogram or summary may have: its plain name, where a summary's quantile rows
+/// live, then the suffixed ones. A source whose sum is always NaN writes no `_sum` stream.
+fn family_streams(metric: &str) -> [String; 4] {
+    let [bucket, count, sum] = CLASSIC_HISTOGRAM_SUFFIXES;
+    ["", bucket, count, sum].map(|suffix| format!("{metric}{suffix}"))
 }
 
 /// Default lookback when `start` is omitted, for series and non-`__name__` label values.
@@ -896,7 +898,7 @@ fn metadata_search_request(sql: String, start: i64, end: i64) -> Request {
 
 pub async fn get_series(
     org_id: &str,
-    selector: Option<parser::VectorSelector>,
+    mut selector: Option<parser::VectorSelector>,
     start: i64,
     end: i64,
 ) -> Result<Vec<serde_json::Value>> {
@@ -913,6 +915,7 @@ pub async fn get_series(
         // `db::schema::get` never fails, so it's safe to unwrap
         .unwrap();
 
+    selector.iter_mut().for_each(alias_matchers);
     if selector_matches_nothing(&schema, selector.as_ref()) {
         return Ok(vec![]);
     }
@@ -979,50 +982,10 @@ pub async fn get_labels(
     Ok(label_names)
 }
 
-/// The stats that say whether a metric family has data in a time range -- i.e. whether the
-/// metric should be offered as a name at all.
-///
-/// A family is stored as one stream per member, and its base stream is mostly a metadata holder:
-/// a histogram writes every row to `_count` / `_sum` / `_bucket` and nothing to the base at all,
-/// so reading the base's stats would hide every histogram in the org. Members are therefore
-/// tried in turn, and the first one with rows answers for the family:
-///
-/// - `_count` first: it is a `u64` on every data point, so it is always written. `_sum` is not --
-///   it is optional in OTLP and, since a NaN is no longer recorded, a source that reports its sum
-///   as NaN writes no `_sum` stream at all. Keying on `_sum` alone would hide the whole family
-///   while its buckets ingested normally.
-/// - then `_sum`, for a family whose `_count` has no stats.
-/// - then the base stream itself, which for a *summary* is where the quantile rows live.
-fn family_stats(
-    org_id: &str,
-    stream_name: &str,
-    metadata: Option<&Metadata>,
-    stream_type: StreamType,
-) -> StreamStats {
-    let is_family = metadata.is_some_and(|m| {
-        matches!(
-            m.metric_type,
-            MetricType::Histogram | MetricType::ExponentialHistogram | MetricType::Summary
-        )
-    });
-    if !is_family {
-        return stats::get_stream_stats(org_id, stream_name, stream_type);
-    }
-
-    let base = stats::get_stream_stats(org_id, stream_name, stream_type);
-    for member in [format!("{stream_name}_count"), format!("{stream_name}_sum")] {
-        let stats = stats::get_stream_stats(org_id, &member, stream_type);
-        if stats.doc_num > 0 {
-            return stats;
-        }
-    }
-    base
-}
-
 pub async fn get_label_values(
     org_id: &str,
     label_name: String,
-    selector: Option<parser::VectorSelector>,
+    mut selector: Option<parser::VectorSelector>,
     start: i64,
     end: i64,
 ) -> Result<Vec<String>> {
@@ -1042,9 +1005,10 @@ pub async fn get_label_values(
             .map(|sel| sel.matchers.matchers.as_slice())
             .unwrap_or_default();
 
-        let stream_schemas = db::schema::list(org_id, Some(stream_type), true)
+        let mut stream_schemas = db::schema::list(org_id, Some(stream_type), false)
             .await
             .unwrap_or_default();
+        stream::drop_metadata_only_streams(&mut stream_schemas);
         let mut label_values = Vec::with_capacity(stream_schemas.len());
         for schema in stream_schemas {
             if metric_name.is_some_and(|name| name != schema.stream_name)
@@ -1054,12 +1018,7 @@ pub async fn get_label_values(
             {
                 continue;
             }
-            let stats = family_stats(
-                org_id,
-                &schema.stream_name,
-                super::get_prom_metadata_from_schema(&schema.schema).as_ref(),
-                stream_type,
-            );
+            let stats = stats::get_stream_stats(org_id, &schema.stream_name, stream_type);
             if stats.time_range_intersects(start, end) {
                 label_values.push(schema.stream_name)
             }
@@ -1074,6 +1033,8 @@ pub async fn get_label_values(
         .await
         // `db::schema::get` never fails, so it's safe to unwrap
         .unwrap();
+    let label_name = metric_label_storage_name(Cow::Owned(label_name)).into_owned();
+    selector.iter_mut().for_each(alias_matchers);
     if schema.field_with_name(&label_name).is_err()
         || is_metrics_hash_excluded_label(&label_name)
         || selector_matches_nothing(&schema, selector.as_ref())
@@ -1222,6 +1183,74 @@ fn metadata_sql(
         sql.push_str(&predicates.join(" AND "));
     }
     sql
+}
+
+/// Stores the metadata a request carries, `schemas` being what its samples left in the streams.
+async fn store_metadata(
+    org_id: &str,
+    metadata_items: Vec<prometheus_rpc::MetricMetadata>,
+    schemas: &HashMap<String, SchemaCache>,
+    stream_key_checks: &mut ingest::StreamKeyChecks,
+) {
+    // parse metadata
+    for item in metadata_items {
+        let metric_name = format_stream_name(item.metric_family_name.to_string());
+        if stream_key_checks.violation(org_id, &metric_name).is_some() {
+            continue;
+        }
+        let metric_type: MetricType = item.r#type().into();
+        let is_family = metric_type.is_family();
+        let metadata = Metadata {
+            // a member stream is matched to its family by name, so both carry the stream spelling
+            metric_family_name: if is_family {
+                metric_name.clone()
+            } else {
+                item.metric_family_name.clone()
+            },
+            metric_type,
+            help: item.help.clone(),
+            unit: item.unit.clone(),
+        };
+        let streams = if is_family {
+            family_streams(&metric_name).to_vec()
+        } else {
+            vec![metric_name]
+        };
+        for stream_name in streams {
+            // never the DB: a family lacks some streams for good, and each miss would read it
+            let schema = match schemas.get(&stream_name) {
+                Some(schema) => schema.schema().as_ref().clone(),
+                None => infra::schema::get_stream_schema_from_cache(
+                    org_id,
+                    &stream_name,
+                    StreamType::Metrics,
+                )
+                .await
+                .unwrap_or_else(Schema::empty),
+            };
+            let has_no_rows = schema.fields().is_empty();
+            if schema.metadata().contains_key(METADATA_LABEL) || (is_family && has_no_rows) {
+                // already has metadata, or would be created empty, skip
+                continue;
+            }
+            let mut extra_metadata: HashMap<String, String> = HashMap::new();
+            extra_metadata.insert(
+                METADATA_LABEL.to_string(),
+                json::to_string(&metadata).unwrap(),
+            );
+            log::info!("Metadata for stream {org_id}/metrics/{stream_name} needs to be updated");
+            if let Err(e) = ::schema::update_stream_metadata(
+                org_id,
+                &stream_name,
+                StreamType::Metrics,
+                extra_metadata,
+            )
+            .await
+            {
+                log::error!("Error updating metadata for stream: {org_id}/{stream_name}, err: {e}");
+            }
+        }
+    }
 }
 
 /// Fills in `__hash__` and `_timestamp`, so the schema below sees the fields that get written.
@@ -1881,157 +1910,272 @@ mod tests {
         assert!(!selector_matches_nothing(&schema, None));
     }
 
-    fn schema_with_metadata(blob: &str) -> Schema {
-        Schema::empty().with_metadata([(METADATA_LABEL.to_string(), blob.to_string())])
-    }
-
-    /// Note `MetadataObject` carries only type/help/unit -- the family name is dropped on the
-    /// way out -- so `/api/v1/metadata` cannot be asserted to serve an unquoted family name.
-    /// What the endpoint gets from delegating is the shared reader's parse, asserted below.
-    #[test]
-    fn test_get_metadata_object_serves_type_help_unit() {
-        let schema = schema_with_metadata(
-            r#"{"metric_type":"Histogram","metric_family_name":"foo","help":"h","unit":"s"}"#,
-        );
-
-        let served = serde_json::to_value(get_metadata_object(&schema).unwrap()).unwrap();
-        assert_eq!(served["type"], "histogram");
-        assert_eq!(served["help"], "h");
-        assert_eq!(served["unit"], "s");
-    }
-
-    fn family_metadata(metric_type: MetricType) -> Metadata {
+    fn stored_metadata(metric_type: MetricType, family: &str) -> Metadata {
         Metadata {
             metric_type,
-            metric_family_name: "http_request_duration_seconds".to_string(),
-            help: String::new(),
-            unit: String::new(),
+            metric_family_name: family.to_string(),
+            help: "h".to_string(),
+            unit: "ms".to_string(),
         }
     }
 
-    fn seed_stats(org_id: &str, stream_name: &str, doc_num: i64, doc_time_max: i64) {
-        stats::set_stream_stats(
-            org_id,
-            stream_name,
-            StreamType::Metrics,
-            StreamStats {
-                doc_num,
-                doc_time_min: 1,
-                doc_time_max,
+    fn stored_schema(metadata: Option<Metadata>, has_rows: bool) -> Schema {
+        let value = Field::new(VALUE_LABEL, DataType::Float64, true);
+        let fields = if has_rows { vec![value] } else { vec![] };
+        let blob = metadata.map(|m| (METADATA_LABEL.to_string(), json::to_string(&m).unwrap()));
+        Schema::new(fields).with_metadata(HashMap::from_iter(blob))
+    }
+
+    async fn cache_streams<'a>(org: &str, streams: impl IntoIterator<Item = (&'a str, Schema)>) {
+        let mut cache = infra::schema::STREAM_SCHEMAS_LATEST.write().await;
+        for (name, schema) in streams {
+            cache.insert(format!("{org}/metrics/{name}"), SchemaCache::new(schema));
+        }
+    }
+
+    #[tokio::test]
+    async fn test_get_metadata_lists_a_family_once_under_its_name() {
+        let org = "metadata_once_per_family_org";
+        let histogram = |family: &str| stored_metadata(MetricType::Histogram, family);
+        let counter = |family: &str| stored_metadata(MetricType::Counter, family);
+        let streams = [
+            ("latency_bucket", histogram("latency")),
+            ("latency_count", histogram("latency")),
+            ("latency_sum", histogram("latency")),
+            // stored before the family's metadata moved to its members
+            ("legacy", histogram("legacy")),
+            ("legacy_bucket", histogram("legacy")),
+            ("legacy_count", counter("legacy_count")),
+            (
+                "native",
+                stored_metadata(MetricType::ExponentialHistogram, "native"),
+            ),
+            ("native_sum", counter("native_sum")),
+            ("requests_count", counter("requests_count")),
+            ("mixedcase", counter("mixedCase")),
+            // a gauge and a summary of one name: the stream of that name describes it
+            ("queue", stored_metadata(MetricType::Gauge, "queue")),
+            ("queue_count", stored_metadata(MetricType::Summary, "queue")),
+        ];
+        cache_streams(
+            org,
+            streams.map(|(name, m)| (name, stored_schema(Some(m), true))),
+        )
+        .await;
+        let request = RequestMetadata {
+            metric: None,
+            limit: None,
+        };
+        let listed = get_metadata(org, request, |_| true).await.unwrap();
+        let listed = json::to_value(listed).unwrap();
+        let types: BTreeMap<_, _> = listed
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(name, m)| (name.as_str(), (m.as_array().unwrap().len(), &m[0]["type"])))
+            .collect();
+        let expected = [
+            ("latency", "histogram"),
+            ("legacy", "histogram"),
+            ("mixedcase", "counter"),
+            ("native", "exponentialhistogram"),
+            ("queue", "gauge"),
+            ("requests_count", "counter"),
+        ]
+        .map(|(name, typ)| (name, json::json!(typ)));
+        let expected = expected.iter().map(|(name, typ)| (*name, (1, typ)));
+        assert_eq!(types, expected.collect());
+    }
+
+    #[tokio::test]
+    async fn test_get_metadata_answers_a_family_from_any_readable_member() {
+        infra::db::create_table().await.unwrap();
+        let org = "metadata_by_member_org";
+        let histogram = || Some(stored_metadata(MetricType::Histogram, "latency"));
+        cache_streams(
+            org,
+            [
+                ("latency_bucket", stored_schema(histogram(), true)),
+                ("latency_count", stored_schema(histogram(), true)),
+                (
+                    "up",
+                    stored_schema(Some(stored_metadata(MetricType::Gauge, "up")), true),
+                ),
+            ],
+        )
+        .await;
+        let names = |resp: ResponseMetadata| {
+            let mut names: Vec<_> = resp.into_iter().map(|(name, m)| (name, m.len())).collect();
+            names.sort();
+            names
+        };
+        let request = |metric: Option<&str>, limit| RequestMetadata {
+            metric: metric.map(str::to_string),
+            limit,
+        };
+        let entry = |name: &str, objects: usize| (name.to_string(), objects);
+        for (metric, limit, readable, expected) in [
+            (
+                None,
+                None,
+                vec!["latency_count", "up"],
+                vec![entry("latency", 1), entry("up", 1)],
+            ),
+            (
+                None,
+                Some(1),
+                vec!["latency_bucket", "latency_count", "up"],
+                vec![entry("latency", 1)],
+            ),
+            (None, Some(1), vec!["up"], vec![entry("up", 1)]),
+            (None, Some(0), vec!["up"], vec![]),
+            (
+                Some("latency"),
+                None,
+                vec!["latency_count"],
+                vec![entry("latency", 1)],
+            ),
+            (Some("latency"), None, vec!["up"], vec![]),
+            (
+                Some("latency_count"),
+                None,
+                vec!["latency_count"],
+                vec![entry("latency_count", 0)],
+            ),
+            (Some("absent"), None, vec!["absent"], vec![]),
+        ] {
+            let resp = get_metadata(org, request(metric, limit), |s| readable.contains(&s))
+                .await
+                .unwrap();
+            assert_eq!(names(resp), expected, "{metric:?} {readable:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_label_values_leave_out_a_histograms_plain_name() {
+        let org = "names_without_plain_histogram_org";
+        let family = |t| Some(stored_metadata(t, "latency"));
+        cache_streams(
+            org,
+            [
+                (
+                    "latency",
+                    stored_schema(family(MetricType::Histogram), false),
+                ),
+                ("latency_bucket", stored_schema(None, true)),
+                (
+                    "quantiles",
+                    stored_schema(family(MetricType::Summary), true),
+                ),
+                ("quantiles_count", stored_schema(None, true)),
+            ],
+        )
+        .await;
+        let names = get_label_values(org, NAME_LABEL.to_string(), None, 0, now_micros())
+            .await
+            .unwrap();
+        assert_eq!(names, ["latency_bucket", "quantiles", "quantiles_count"]);
+    }
+
+    #[tokio::test]
+    async fn remote_write_describes_a_histograms_members_and_creates_no_plain_stream() {
+        use prost::Message;
+        use proto::prometheus_rpc;
+
+        infra::db::create_table().await.unwrap();
+        let org_id = &format!(
+            "remote_write_family_org_{}",
+            config::utils::time::now_micros()
+        );
+        let now = Utc::now().timestamp_millis();
+        let series = |name: &str, le: Option<&str>| {
+            let labels = [(NAME_LABEL, Some(name)), (BUCKET_LABEL, le)];
+            prometheus_rpc::TimeSeries {
+                labels: labels
+                    .into_iter()
+                    .filter_map(|(name, value)| {
+                        Some(prometheus_rpc::Label {
+                            name: name.to_string(),
+                            value: value?.to_string(),
+                        })
+                    })
+                    .collect(),
+                samples: vec![prometheus_rpc::Sample {
+                    value: 1.0,
+                    timestamp: now,
+                }],
                 ..Default::default()
-            },
-        );
-    }
+            }
+        };
+        let write = |timeseries, metadata| {
+            let request = prometheus_rpc::WriteRequest {
+                timeseries,
+                metadata,
+            };
+            let body = snap::raw::Encoder::new()
+                .compress_vec(&request.encode_to_vec())
+                .unwrap();
+            remote_write(
+                org_id,
+                Bytes::from(body),
+                IngestUser::User("root@example.com".to_string()),
+            )
+        };
+        let metadata = vec![prometheus_rpc::MetricMetadata {
+            r#type: prometheus_rpc::metric_metadata::MetricType::Histogram as i32,
+            metric_family_name: "latency".to_string(),
+            help: "h".to_string(),
+            unit: "ms".to_string(),
+        }];
+        let exists =
+            async |name: &str| infra::schema::exists(org_id, StreamType::Metrics, name).await;
 
-    /// The regression this guards: dropping NaN records means a histogram whose sum is always
-    /// NaN writes no `_sum` stream at all. Keyed on `_sum`, the whole family would disappear
-    /// from the metric picker while its buckets were still ingesting.
-    #[test]
-    fn test_family_stats_prefers_count_over_sum() {
-        let org = "test_family_stats_count";
-        seed_stats(org, "http_request_duration_seconds_count", 100, 5_000);
-        // no `_sum` stream at all: its sum is NaN on every data point
+        write(vec![], metadata.clone()).await.unwrap();
+        for name in ["latency", "latency_bucket", "latency_count", "latency_sum"] {
+            assert!(!exists(name).await, "{name} was created by metadata alone");
+        }
 
-        let stats = family_stats(
-            org,
-            "http_request_duration_seconds",
-            Some(&family_metadata(MetricType::Histogram)),
-            StreamType::Metrics,
-        );
+        let rows = vec![
+            series("latency_bucket", Some("+Inf")),
+            series("latency_count", None),
+        ];
+        write(rows, vec![]).await.unwrap();
+        write(vec![], metadata.clone()).await.unwrap();
+        // the schema watcher, which does this on a server, does not run here
+        for name in ["latency_bucket", "latency_count"] {
+            ::schema::refresh_local_stream_cache(org_id, name, StreamType::Metrics).await;
+        }
+        let mut changed = metadata.clone();
+        changed[0].unit = "s".to_string();
+        write(vec![], changed).await.unwrap();
 
-        assert_eq!(stats.doc_num, 100);
-        assert!(stats.time_range_intersects(1, 6_000));
-    }
+        // a client may describe a histogram once only, along with its first samples
+        let mut described = metadata;
+        described[0].metric_family_name = "size".to_string();
+        let rows = vec![
+            series("size_bucket", Some("+Inf")),
+            series("size_count", None),
+        ];
+        write(rows, described).await.unwrap();
 
-    /// An exponential histogram writes `_count` / `_sum` / `_bucket` like any other histogram and
-    /// nothing to its base stream, so it has to be treated as a family too -- read the base and
-    /// it looks empty, and the metric never appears in the picker.
-    #[test]
-    fn test_family_stats_treats_exponential_histogram_as_a_family() {
-        let org = "test_family_stats_exp_hist";
-        seed_stats(org, "http_request_duration_seconds_count", 100, 5_000);
-
-        let stats = family_stats(
-            org,
-            "http_request_duration_seconds",
-            Some(&family_metadata(MetricType::ExponentialHistogram)),
-            StreamType::Metrics,
-        );
-
-        assert_eq!(stats.doc_num, 100);
-    }
-
-    /// A summary's quantile rows keep the base metric name -- they are not renamed the way
-    /// `_count` and `_sum` are -- so the base stream is the last place worth looking.
-    #[test]
-    fn test_family_stats_falls_back_to_the_base_stream() {
-        let org = "test_family_stats_base";
-        seed_stats(org, "request_latency", 25, 5_000);
-
-        let stats = family_stats(
-            org,
-            "request_latency",
-            Some(&family_metadata(MetricType::Summary)),
-            StreamType::Metrics,
-        );
-
-        assert_eq!(stats.doc_num, 25);
-    }
-
-    /// The fallback: a family with no `_count` stats still resolves rather than disappearing.
-    #[test]
-    fn test_family_stats_falls_back_to_sum_when_count_is_empty() {
-        let org = "test_family_stats_sum";
-        seed_stats(org, "http_request_duration_seconds_sum", 50, 5_000);
-
-        let stats = family_stats(
-            org,
-            "http_request_duration_seconds",
-            Some(&family_metadata(MetricType::Summary)),
-            StreamType::Metrics,
-        );
-
-        assert_eq!(stats.doc_num, 50);
-    }
-
-    /// A gauge or counter keeps its own rows, so it is its own liveness signal.
-    #[test]
-    fn test_family_stats_uses_the_stream_itself_for_non_families() {
-        let org = "test_family_stats_gauge";
-        seed_stats(org, "http_request_duration_seconds", 7, 5_000);
-        seed_stats(org, "http_request_duration_seconds_count", 999, 5_000);
-
-        let stats = family_stats(
-            org,
-            "http_request_duration_seconds",
-            Some(&family_metadata(MetricType::Gauge)),
-            StreamType::Metrics,
-        );
-        assert_eq!(stats.doc_num, 7);
-
-        // and with no metadata at all
-        let stats = family_stats(
-            org,
-            "http_request_duration_seconds",
-            None,
-            StreamType::Metrics,
-        );
-        assert_eq!(stats.doc_num, 7);
-    }
-
-    /// This endpoint used to parse the blob itself, with its own
-    /// `panic!("BUG: failed to parse ...")` -- one corrupt schema entry took the process down.
-    /// It now delegates to the shared reader, which returns `None` instead. That delegation is
-    /// also what keeps `/api/v1/metadata` and `/streams` from drifting apart on a family name
-    /// that is JSON-quoted in storage: only the shared reader normalises it.
-    #[test]
-    fn test_get_metadata_object_malformed_blob_is_none_not_panic() {
-        assert!(get_metadata_object(&schema_with_metadata("not json")).is_none());
-    }
-
-    #[test]
-    fn test_get_metadata_object_absent_metadata_is_none() {
-        assert!(get_metadata_object(&Schema::empty()).is_none());
+        for name in ["latency", "latency_sum", "size", "size_sum"] {
+            assert!(!exists(name).await, "{name} was created without rows");
+        }
+        for (family, name) in [
+            ("latency", "latency_bucket"),
+            ("latency", "latency_count"),
+            ("size", "size_bucket"),
+            ("size", "size_count"),
+        ] {
+            let schema = infra::schema::get_from_db(org_id, name, StreamType::Metrics)
+                .await
+                .unwrap();
+            assert!(schema.field_with_name(VALUE_LABEL).is_ok());
+            let stored = crate::metrics::get_prom_metadata_from_schema(&schema)
+                .unwrap_or_else(|| panic!("{name} has no metadata"));
+            assert_eq!(stored.metric_family_name, family);
+            assert_eq!(stored.unit, "ms");
+        }
     }
 
     fn selector_with_name(name: &str) -> VectorSelector {

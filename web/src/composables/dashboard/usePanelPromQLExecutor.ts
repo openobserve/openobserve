@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { markRaw } from "vue";
+import { markRaw, type Ref } from "vue";
 import type { StreamEnd } from "@/composables/useStreamingSearch";
 import { generateTraceContext } from "@/utils/zincutils";
 import { createPromQLChunkProcessor } from "./promqlChunkProcessor";
@@ -84,6 +84,7 @@ export const usePanelPromQLExecutor = (ctx: {
   state: any;
   panelSchema: any;
   store: any;
+  shouldRefreshWithoutCache?: Ref<boolean>;
   dashboardId?: any;
   dashboardName?: any;
   folderId?: any;
@@ -104,6 +105,7 @@ export const usePanelPromQLExecutor = (ctx: {
     state,
     panelSchema,
     store,
+    shouldRefreshWithoutCache,
     dashboardId,
     dashboardName,
     folderId,
@@ -151,6 +153,7 @@ export const usePanelPromQLExecutor = (ctx: {
       };
       state.resultMetaData = [];
       state.annotations = [];
+      state.queryFailures = [];
       state.isOperationCancelled = false;
 
       // Start fetching annotations in parallel with queries
@@ -175,6 +178,15 @@ export const usePanelPromQLExecutor = (ctx: {
       let anyStreamCutShort = false;
       // A failed stream leaves its series out, so the panel must not be cached as whole.
       let anyStreamFailed = false;
+      let anyStreamSucceeded = false;
+      const failedQueries = new Set<number>();
+      let lastStreamError: { message: string; code: string | number } | null = null;
+      // The other queries still draw, so a failure covers the panel only when no stream succeeded.
+      const settleStreamFailures = () => {
+        if (!lastStreamError || anyStreamSucceeded) return;
+        state.errorDetail = { ...lastStreamError };
+        state.queryFailures = [];
+      };
       const streamProgress: number[] = [];
       // Merged across streams so a later stream cannot hide an earlier one's truncation.
       const streamStats: {
@@ -353,6 +365,8 @@ export const usePanelPromQLExecutor = (ctx: {
                 type: "promql" as const,
                 traceId: traceId,
                 org_id: store.state.selectedOrganization.identifier,
+                // PromQL has no clear_cache: a read without the cache recomputes and overwrites it.
+                use_cache: shouldRefreshWithoutCache?.value ? false : undefined,
                 meta: {
                   dashboard_id: dashboardId?.value,
                   dashboard_name: dashboardName?.value,
@@ -439,15 +453,21 @@ export const usePanelPromQLExecutor = (ctx: {
                 const fallback = gt("search.unknownError");
                 const parsed = parseSearchError(err, fallback);
 
-                state.errorDetail = {
+                lastStreamError = {
                   message: promqlErrorMessage(parsed, fallback),
                   code: parsed.code ?? "",
                 };
+                // One entry per panel query, so its time-shifted runs never count twice.
+                if (!failedQueries.has(panelQueryIndex)) {
+                  failedQueries.add(panelQueryIndex);
+                  state.queryFailures = [...state.queryFailures, lastStreamError.message];
+                }
 
                 removeTraceId(traceId);
 
                 // Only mark loading as complete when ALL streams are done
                 if (completedQueries.size === totalStreams) {
+                  settleStreamFailures();
                   state.loading = false;
                   state.isOperationCancelled = false;
                   state.isPartialData = anyStreamCutShort;
@@ -460,6 +480,7 @@ export const usePanelPromQLExecutor = (ctx: {
                   return;
                 }
                 if (end?.partial === true) anyStreamCutShort = true;
+                anyStreamSucceeded = true;
                 // Mark this query as completed
                 completedQueries.add(queryIndex);
                 setStreamProgress(queryIndex, 100);

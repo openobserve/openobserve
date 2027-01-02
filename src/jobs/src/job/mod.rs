@@ -1118,14 +1118,15 @@ pub async fn init() -> Result<(), anyhow::Error> {
     }
 
     tokio::task::spawn(async {
-        // a flush before the org storage load would write an org's files to the default account
+        // a file written before the org storage load would go to the default account
         #[cfg(feature = "enterprise")]
         org_storage::loaded().await;
+        tokio::task::spawn(compactor::run());
+        tokio::task::spawn(flatten_compactor::run());
+        tokio::task::spawn(file_list_dump::run());
         files::run().await
     });
     tokio::task::spawn(stats::run());
-    tokio::task::spawn(compactor::run());
-    tokio::task::spawn(flatten_compactor::run());
     #[cfg(feature = "enterprise")]
     tokio::task::spawn(agent_signals::run());
     #[cfg(feature = "enterprise")]
@@ -1248,72 +1249,6 @@ pub async fn init() -> Result<(), anyhow::Error> {
             },
         );
 
-        o2_enterprise::enterprise::llm_evaluations::eval_jobs::scheduler::register_search_executor(
-            |org_id, stream_type, sql, start_time, end_time, truncate_over_limit| {
-                Box::pin(async move {
-                    let count_req = Request::new(sql.clone(), start_time, end_time)
-                        .with_size(1)
-                        .with_track_total_hits(true);
-                    let stream_type = config::meta::stream::StreamType::from(stream_type.as_str());
-                    let input = SearchInput::internal(
-                        config::ider::generate_trace_id(),
-                        &org_id,
-                        stream_type,
-                        count_req,
-                    );
-                    let count_response = search_service::search(input)
-                        .await
-                        .map_err(|e| anyhow::anyhow!(e))?;
-                    if count_response.is_partial || !count_response.function_error.is_empty() {
-                        return Ok(o2_enterprise::enterprise::llm_evaluations::eval_jobs::scheduler::SchedulerSearchResult {
-                            total: count_response.total_hits(),
-                            is_partial: count_response.is_partial,
-                            function_error: count_response.function_error,
-                            ..Default::default()
-                        });
-                    }
-
-                    let total = count_response.total_hits();
-                    if total == 0 {
-                        return Ok(Default::default());
-                    }
-                    let max_rows = o2_enterprise::enterprise::llm_evaluations::eval_jobs::scheduler::EVAL_DETECTION_MAX_ROWS;
-                    let over_limit = total > max_rows;
-                    if over_limit && !truncate_over_limit {
-                        // The scheduler splits the window in half rather than
-                        // fetching an oversized result set.
-                        return Ok(o2_enterprise::enterprise::llm_evaluations::eval_jobs::scheduler::SchedulerSearchResult {
-                            total,
-                            over_limit: true,
-                            ..Default::default()
-                        });
-                    }
-                    // total <= max_rows here; fetch one extra row so a count
-                    // that grew after the count query fails closed downstream.
-                    let size = (if over_limit { max_rows } else { total + 1 }) as i64;
-                    let data_req = Request::new(sql, start_time, end_time).with_size(size);
-                    let input = SearchInput::internal(
-                        config::ider::generate_trace_id(),
-                        &org_id,
-                        stream_type,
-                        data_req,
-                    );
-                    search_service::search(input)
-                    .await
-                    .map(|response| {
-                        o2_enterprise::enterprise::llm_evaluations::eval_jobs::scheduler::SchedulerSearchResult {
-                            hits: response.hits,
-                            total,
-                            is_partial: response.is_partial,
-                            function_error: response.function_error,
-                            over_limit,
-                        }
-                    })
-                    .map_err(|e| anyhow::anyhow!(e))
-                })
-            },
-        );
-
         o2_enterprise::enterprise::llm_evaluations::eval_jobs::search::register_executor(
             |request, scope| {
                 Box::pin(async move {
@@ -1407,7 +1342,16 @@ pub async fn init() -> Result<(), anyhow::Error> {
         );
 
         o2_enterprise::enterprise::llm_evaluations::eval_jobs::async_executor::start_eval_task_consumers();
-        o2_enterprise::enterprise::llm_evaluations::eval_jobs::scheduler::start_eval_scheduler();
+        o2_enterprise::enterprise::llm_evaluations::eval_jobs::scheduler::start_health_pass();
+        if LOCAL_NODE.is_scheduler()
+            && o2_enterprise::enterprise::common::config::get_config()
+                .llm_eval_config
+                .enabled
+        {
+            tokio::spawn(
+                openobserve_core::llm_evaluations::eval_jobs::trigger::reconcile_rows_at_startup(),
+            );
+        }
         o2_enterprise::enterprise::llm_evaluations::experiments::runner::start();
         o2_enterprise::enterprise::slack::boot().await;
 
@@ -1741,7 +1685,6 @@ pub async fn init() -> Result<(), anyhow::Error> {
     fleet_inventory::run();
 
     if LOCAL_NODE.is_compactor() {
-        tokio::task::spawn(file_list_dump::run());
         // Org deletion is data-lifecycle work (object-store + file_list + DB teardown,
         // via the same compact::retention path the compactor already uses), so both
         // the cleanup worker and the grace-period promotion scheduler run on the

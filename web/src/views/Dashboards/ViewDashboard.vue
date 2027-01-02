@@ -1161,6 +1161,7 @@ export default defineComponent({
         isEffectivePanelTimeRelative(panel, route.query, selectedDate.value),
       isCalendarRange: (panel) =>
         isEffectivePanelTimeCalendar(panel, route.query, selectedDate.value),
+      onLoadCompleted: (panelId) => endRefreshWithoutCache(panelId),
     });
     provide(DASHBOARD_FRESH_ON_OPEN, freshOnOpen);
     // A cross-dashboard drilldown keeps this view mounted, so each dashboard it opens is a new visit.
@@ -3000,6 +3001,12 @@ export default defineComponent({
 
     const currentTimeObjPerPanel = ref({});
     const shouldRefreshWithoutCachePerPanel = ref({});
+
+    // Ended per panel, so a panel still off screen keeps skipping the cache for its first load.
+    const endRefreshWithoutCache = (panelId) => {
+      const flags = shouldRefreshWithoutCachePerPanel.value;
+      if (flags[panelId] ?? flags.__global) flags[panelId] = false;
+    };
 
     const refreshPanelRequest = (panelId, shouldRefreshWithoutCache) => {
       // Store the shouldRefreshWithoutCache value for this panel

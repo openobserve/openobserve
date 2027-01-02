@@ -507,25 +507,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="dashboard-config-tooltip_time_format"
         />
 
-        <OToggleGroup
+        <OSelect
           v-if="shouldShowLegendValues(dashboardPanelData)"
           v-show="isConfigOptionVisible('legend', 'legend-values')"
-          type="multiple"
-          label-position="top"
-          :label="t('dashboard.legendValues')"
           v-model="legendValuesModel"
+          :options="legendValuesOptions"
+          multiple
+          :label="t('dashboard.legendValues')"
+          :placeholder="defaultHint(t, t('dashboard.sortNone'))"
           data-test="dashboard-config-legend-values"
-        >
-          <OToggleGroupItem
-            v-for="opt in legendValuesOptions"
-            :key="opt.value"
-            :value="opt.value"
-            size="sm"
-            data-test="dashboard-config-legend-values-option"
-            :data-test-label="opt.value"
-            >{{ opt.label }}</OToggleGroupItem
-          >
-        </OToggleGroup>
+        />
 
         <div
           v-if="
@@ -2142,6 +2133,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :min="0"
           step="any"
           :max="MAX_LINE_THICKNESS"
+          :error="!!lineThicknessError"
           :error-message="lineThicknessError"
           @update:model-value="setLineThickness"
           @blur="
@@ -2874,6 +2866,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           type="number"
           :label="t('dashboard.gaugeMaxValue')"
           :placeholder="t('dashboard.hundredPlaceholder')"
+          :error="!!gaugeRangeError"
           :error-message="gaugeRangeError"
           @update:model-value="
             (value: any) =>
@@ -3615,7 +3608,7 @@ import {
 import { isUnsupportedPanelChoice, panelConfigRangeError } from "@/utils/dashboard/panelValidation";
 import { DEFAULT_TABLE_DENSITY, TABLE_DENSITIES } from "@/utils/dashboard/tableOptions";
 import { isExemplarEligible } from "@/utils/dashboard/exemplars/exemplarEligibility";
-import { LEGEND_VALUE_KEYS } from "@/utils/dashboard/legendConfiguration";
+import { supportsLegendTable } from "@/utils/dashboard/legendTable";
 import {
   DEFAULT_LINE_THICKNESS,
   MAX_LINE_THICKNESS,
@@ -4226,19 +4219,29 @@ export default defineComponent({
     const legendsPositionModel = toggleModel("legends_position");
     const legendsTypeModel = toggleModel("legends_type");
     const chartAlignModel = toggleModel("chart_align");
+    const offeredLegendValues = (selected: unknown): string[] =>
+      legendValuesOptions.value
+        .map((option) => option.value)
+        .filter((key) => Array.isArray(selected) && selected.includes(key));
     const legendValuesModel = computed({
-      get: (): string[] => dashboardPanelData.data.config.legend_values ?? [],
+      get: (): string[] => offeredLegendValues(dashboardPanelData.data.config.legend_values),
       set: (v: unknown) => {
-        const selected = Array.isArray(v) ? v : [];
-        dashboardPanelData.data.config.legend_values = LEGEND_VALUE_KEYS.filter((key) =>
-          selected.includes(key),
-        );
+        dashboardPanelData.data.config.legend_values = offeredLegendValues(v);
       },
     });
-    const legendValuesOptions = [
-      { label: t("dashboard.legendValueValue"), value: "value" },
-      { label: t("dashboard.legendValuePercent"), value: "percent" },
-    ];
+    const legendValuesOptions = computed(() =>
+      supportsLegendTable(dashboardPanelData.data.type)
+        ? [
+            { label: t("dashboard.tableFooterCalcMin"), value: "min" },
+            { label: t("dashboard.tableFooterCalcMax"), value: "max" },
+            { label: t("dashboard.tableFooterCalcMean"), value: "mean" },
+            { label: t("dashboard.tableFooterCalcLast"), value: "last" },
+          ]
+        : [
+            { label: t("dashboard.legendValueValue"), value: "value" },
+            { label: t("dashboard.legendValuePercent"), value: "percent" },
+          ],
+    );
     const setLineThickness = (value: string | number) => {
       const parsed = value === "" ? NaN : Number(value);
       dashboardPanelData.data.config.line_thickness = Number.isFinite(parsed) ? parsed : null;

@@ -15,6 +15,7 @@
 
 import { describe, it, expect, vi } from "vitest";
 import { convertPromQLData, METRIC_MAX_CELLS } from "./convertPromQLData";
+import { layoutMetricGrid } from "./metricGrid";
 
 vi.mock("./chartDimensionUtils", () => ({
   calculateOptimalFontSize: vi.fn(() => 14),
@@ -241,5 +242,84 @@ describe("convertPromQLData metric cells", () => {
   it("shows no cap notice under the cap", async () => {
     const result = await convert([matrix(series("api", ["1"]), series("web", ["2"]))]);
     expect(result.extras.seriesLimit).toBeUndefined();
+  });
+
+  it("shares cells across queries so a large first query cannot hide the second", async () => {
+    const q1 = Array.from({ length: 60 }, (_, i) => series(`a${i}`, ["1"]));
+    const q2 = Array.from({ length: 6 }, (_, i) => series(`b${i}`, ["2"]));
+    const result = await convert(
+      [matrix(...q1), matrix(...q2)],
+      {},
+      { value: { offsetWidth: 1600, offsetHeight: 900 } },
+    );
+    const cells = cellsOf(result);
+    expect(cells).toHaveLength(METRIC_MAX_CELLS);
+    expect(cells.filter((c: any) => c._queryIndex === 0 && c._panelQueryIndex === 0).length).toBe(
+      44,
+    );
+    expect(cells.filter((c: any) => c._queryIndex === 1 && c._panelQueryIndex === 1).length).toBe(
+      6,
+    );
+  });
+
+  it("reports the pre-cut total in the series limit notice for multiple queries", async () => {
+    const q1 = Array.from({ length: 60 }, (_, i) => series(`a${i}`, ["1"]));
+    const q2 = [series("only_b", ["2"])];
+    const result = await convert(
+      [matrix(...q1), matrix(...q2)],
+      {},
+      { value: { offsetWidth: 1600, offsetHeight: 900 } },
+    );
+    expect(result.extras.seriesLimit).toEqual({
+      shown: METRIC_MAX_CELLS,
+      total: 61,
+      cap: METRIC_MAX_CELLS,
+    });
+  });
+
+  it("leaves at least 12px for the value in every cell when a bottom sparkline is on", async () => {
+    const many = Array.from({ length: 8 }, (_, i) => series(`s${i}`, ["1", "2", "3"]));
+    const result = await convert(
+      [matrix(...many)],
+      { sparkline: { enabled: true, layout: "bottom" } },
+      { value: { offsetWidth: 700, offsetHeight: 90 } },
+    );
+    for (const cell of cellsOf(result)) {
+      const labelFontSize = Math.max(11, Math.min(14, Math.round(cell._metricLayout.width / 30)));
+      const valueBand = cell._metricLayout.height * 0.58 - labelFontSize - 10;
+      expect(valueBand).toBeGreaterThanOrEqual(12);
+    }
+  });
+
+  it("drops the bottom sparkline on a cell too short to leave room for the value", () => {
+    const cells: any[] = [
+      {
+        _metricText: "10",
+        _metricLabel: "a",
+        _metricSparkData: [1, 2, 3],
+        _metricSparkConfig: { type: "line" },
+      },
+      {
+        _metricText: "20",
+        _metricLabel: "b",
+        _metricSparkData: [4, 5, 6],
+        _metricSparkConfig: { type: "line" },
+      },
+    ];
+    layoutMetricGrid(cells, { enabled: true, layout: "bottom", type: "line" }, 400, 43);
+    for (const cell of cells) {
+      const drawn = cell.renderItem().children.map((child: any) => child.type);
+      expect(drawn).not.toContain("polyline");
+    }
+  });
+
+  it("gives instant results the same layout with sparkline on or off", async () => {
+    const data = [
+      vector({ metric: { job: "api" }, value: [1_700_000_000, "4"] }),
+      vector({ metric: { job: "web" }, value: [1_700_000_000, "6"] }),
+    ];
+    const off = cellsOf(await convert(data, { sparkline: { enabled: false } }));
+    const on = cellsOf(await convert(data, { sparkline: { enabled: true, layout: "bottom" } }));
+    expect(on.map((c: any) => c._metricLayout)).toEqual(off.map((c: any) => c._metricLayout));
   });
 });

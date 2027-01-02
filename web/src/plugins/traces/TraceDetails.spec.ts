@@ -3265,10 +3265,13 @@ describe("TraceDetails", () => {
       localWrapper.unmount();
     });
 
+    const NOT_FOUND = '[data-test="trace-details-not-found"]';
+    const BACK_TO_TRACES = '[data-test="o2-empty-state-action-back-to-traces"]';
+
     const setHistoryBack = (back: string | null) =>
       router.options.history.replace(router.options.history.location, { back });
 
-    it("returns to the Traces search entry, SQL and all, when the trace is not found", async () => {
+    it("stays on a not-found page whose button returns to the Traces search entry, SQL and all", async () => {
       vi.spyOn(searchService, "get_trace_details").mockResolvedValue({ data: { hits: [] } } as any);
       const search = router.resolve({
         name: "traces",
@@ -3280,7 +3283,10 @@ describe("TraceDetails", () => {
       try {
         const localWrapper = mountWithSpanQuery(undefined);
         await flushPromises();
-        expect(mockShowErrorNotification).toHaveBeenCalled();
+        expect(localWrapper.find(NOT_FOUND).text()).toContain("Trace not found");
+        expect(mockShowErrorNotification).not.toHaveBeenCalled();
+        expect(backSpy).not.toHaveBeenCalled();
+        await localWrapper.find(BACK_TO_TRACES).trigger("click");
         expect(backSpy).toHaveBeenCalledTimes(1);
         expect(pushSpy).not.toHaveBeenCalledWith(expect.objectContaining({ name: "traces" }));
         localWrapper.unmount();
@@ -3289,18 +3295,21 @@ describe("TraceDetails", () => {
       }
     });
 
-    it("goes to the Traces search when the trace is not found and the last page was not it", async () => {
+    it("the not-found button goes to the Traces search when the last page was not it", async () => {
       vi.spyOn(searchService, "get_trace_details").mockResolvedValue({ data: { hits: [] } } as any);
       setHistoryBack("/logs");
       const backSpy = vi.spyOn(router, "back").mockImplementation(() => {});
       const pushSpy = vi.spyOn(router, "push").mockResolvedValue(undefined as any);
       try {
-        const localWrapper = mountWithSpanQuery(undefined);
+        const localWrapper = mountWithSpanQuery("any-span");
         await flushPromises();
+        expect(pushSpy).not.toHaveBeenCalled();
+        await localWrapper.find(BACK_TO_TRACES).trigger("click");
         expect(backSpy).not.toHaveBeenCalled();
         const pushed: any = pushSpy.mock.calls.find((c: any) => c[0]?.name === "traces")?.[0];
         expect(pushed.query).toMatchObject({ stream: "test-stream", org_identifier: "default" });
         expect(pushed.query.trace_id).toBeUndefined();
+        expect(pushed.query.span_id).toBeUndefined();
         localWrapper.unmount();
       } finally {
         setHistoryBack(null);
@@ -3804,6 +3813,18 @@ describe("TraceDetails", () => {
       apply("service_name", "inventory-service", "!=");
       expect(pushedQueryText()).toBe(
         "service_name != 'order-service' and service_name != 'inventory-service'",
+      );
+    });
+
+    it("keeps spans without the field when the exclusion goes to the Spans tab, without repeating it", () => {
+      wrapper.vm.searchObj.meta.searchMode = "spans";
+      apply("http_method", "GET", "!=");
+      apply("http_method", "GET", "!=");
+      expect(pushedQueryText()).toBe("(http_method != 'GET' or http_method is null)");
+
+      apply("http_method", "get", "!=");
+      expect(pushedQueryText()).toBe(
+        "(http_method != 'GET' or http_method is null) and (http_method != 'get' or http_method is null)",
       );
     });
 

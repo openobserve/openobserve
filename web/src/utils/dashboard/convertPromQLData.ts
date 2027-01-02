@@ -100,6 +100,7 @@ import { buildSeriesMarkLine } from "./promql/shared/markLines";
 import { legendExprOf, legendFallbackOf } from "@/utils/dashboard/promql/formula";
 import { sortTooltipParams } from "./tooltipSort";
 import { fitStackedAxisBounds, stackTotalRows } from "./stackTotals";
+import { tooltipRow } from "./tooltipRow";
 
 /** Rows a tooltip will list before it collapses the rest into a "+N more". */
 const TOOLTIP_MAX_SERIES = 10;
@@ -150,6 +151,8 @@ interface PromQLMetricCell {
   _metricStatName: string;
   _metricSparkData: number[] | null;
   _metricSparkConfig: MetricSparkline["resolved"] | null;
+  _queryIndex?: number;
+  _panelQueryIndex?: number;
   renderItem?: (params: MetricRenderParams) => unknown;
   _metricLayout?: Record<string, number | boolean>;
 }
@@ -247,6 +250,24 @@ const buildPromQLMetricCell = (
       _metricSparkConfig: sparkline?.resolved ?? null,
     },
   };
+};
+
+// Round-robin share of `cap` cells across queries so a large first query cannot hide later ones.
+const allocateMetricCells = (counts: number[], cap: number): number[] => {
+  const alloc = counts.map(() => 0);
+  let remaining = Math.max(0, cap);
+  while (remaining > 0) {
+    let progressed = false;
+    for (let i = 0; i < counts.length && remaining > 0; i++) {
+      if (alloc[i] < counts[i]) {
+        alloc[i]++;
+        remaining--;
+        progressed = true;
+      }
+    }
+    if (!progressed) break;
+  }
+  return alloc;
 };
 
 const layoutPromQLMetric = (
@@ -757,7 +778,7 @@ export const convertPromQLData = async (
       padding: [8, 12],
       extraCssText:
         // eslint-disable-next-line local/no-hardcoded-px -- ECharts serialises this into its own container — no CSS cascade resolves rem
-        "max-height: 200px; overflow: auto; max-width: 500px; user-select: text; scrollbar-width: thin; scrollbar-color: rgba(128,128,128,0.5) transparent; border-radius: 8px !important; box-shadow: 0 4px 16px rgba(0,0,0,0.12) !important;",
+        "max-height: 200px; overflow: auto; max-width: 500px; white-space: normal; overflow-wrap: anywhere; user-select: text; scrollbar-width: thin; scrollbar-color: rgba(128,128,128,0.5) transparent; border-radius: 8px !important; box-shadow: 0 4px 16px rgba(0,0,0,0.12) !important;",
       formatter: function (name: any) {
         // show tooltip for hovered panel only for other we only need axis so just return empty string
         if (
@@ -801,20 +822,18 @@ export const convertPromQLData = async (
           rowPoints.push(it);
           // if data is not null than show in tooltip
           if (it.data[1] != null) {
-            // check if the series is the current series being hovered
-            // if have than bold it
             // A forecast point is the fit, which can differ from the sample drawn at the same time.
             const fitted =
               options.series?.[it.seriesIndex]?._seriesRole === "forecast"
                 ? ` (${gt("dashboard.utils.fitted")})`
                 : "";
-            const row = `${it.marker} ${escapeHtml(seriesOverrides.displayName(it.seriesName))} : ${escapeHtml(
-              seriesOverrides.formatValue(it.data[1], it.seriesName),
-            )}${escapeHtml(fitted)}`;
             hoverText.push(
-              it?.seriesName == hoveredSeriesState?.value?.hoveredSeriesName
-                ? `<strong>${row} </strong>`
-                : row,
+              tooltipRow({
+                marker: it.marker,
+                name: seriesOverrides.displayName(it.seriesName),
+                value: `${seriesOverrides.formatValue(it.data[1], it.seriesName)}${fitted}`,
+                strong: it.seriesName == hoveredSeriesState?.value?.hoveredSeriesName,
+              }),
             );
           }
         });
@@ -1007,7 +1026,8 @@ export const convertPromQLData = async (
   if (panelSchema.type === "gauge") {
     // calculate total length of all metrics
     limitedSearchQueryData.forEach((metric: any) => {
-      if (metric.result && Array.isArray(metric.result)) {
+      // A query that failed or has not answered yet leaves an undefined slot.
+      if (Array.isArray(metric?.result)) {
         totalLength += metric.result.length;
       }
     });
@@ -1081,14 +1101,34 @@ export const convertPromQLData = async (
   const shiftedTwins: [any, any][] = [];
   // Metric cells past the cap are counted for the notice but never built.
   let metricCellsSeen = 0;
+  const metricCounts =
+    panelSchema.type === "metric"
+      ? limitedSearchQueryData.map((it: any) =>
+          it?.resultType === "vector" || it?.resultType === "matrix"
+            ? (it?.result?.length ?? 0)
+            : 0,
+        )
+      : [];
+  const hasMetricSparkData =
+    panelSchema.type === "metric" &&
+    !!panelSchema.config?.sparkline?.enabled &&
+    panelSchema.config?.sparkline?.layout !== "background" &&
+    limitedSearchQueryData.some(
+      (it: any) =>
+        it?.resultType === "matrix" &&
+        (it?.result ?? []).some((m: PromQLMetricResult) => (m?.values?.length ?? 0) >= 2),
+    );
   const metricCellCap =
     panelSchema.type === "metric" && chartPanelRef?.value
       ? metricCellsThatFit(
           chartPanelRef.value.offsetWidth,
           chartPanelRef.value.offsetHeight,
           METRIC_MAX_CELLS,
+          hasMetricSparkData,
         )
       : METRIC_MAX_CELLS;
+  const metricCellAllocs =
+    panelSchema.type === "metric" ? allocateMetricCells(metricCounts, metricCellCap) : [];
   const metricColors: MetricCellColors =
     panelSchema.type === "metric"
       ? {
@@ -1300,7 +1340,8 @@ export const convertPromQLData = async (
         // we doesnt required to hover timeseries for gauge chart
         isTimeSeriesFlag = false;
         const queryConfig = panelSchema?.queries[parentQueryIndex[index]]?.config;
-        const series = it?.result?.map((metric: any) => {
+        // Rows left over from a SQL query hold no `result`; a missing series would break the font pass.
+        const series = (Array.isArray(it?.result) ? it.result : []).map((metric: any) => {
           const gaugeValue = gaugeValues.has(metric)
             ? (gaugeValues.get(metric) ?? null)
             : promqlGaugeValue(metric, panelSchema.config?.aggregation);
@@ -1397,7 +1438,7 @@ export const convertPromQLData = async (
           padding: [8, 12],
           extraCssText:
             // eslint-disable-next-line local/no-hardcoded-px -- ECharts serialises this into its own container — no CSS cascade resolves rem
-            "max-height: 200px; overflow: auto; max-width: 500px; user-select: text; scrollbar-width: thin; scrollbar-color: rgba(128,128,128,0.5) transparent; border-radius: 8px !important; box-shadow: 0 4px 16px rgba(0,0,0,0.12) !important;",
+            "max-height: 200px; overflow: auto; max-width: 500px; white-space: normal; overflow-wrap: anywhere; user-select: text; scrollbar-width: thin; scrollbar-color: rgba(128,128,128,0.5) transparent; border-radius: 8px !important; box-shadow: 0 4px 16px rgba(0,0,0,0.12) !important;",
         };
 
         // Set coordinate system options
@@ -1416,20 +1457,21 @@ export const convertPromQLData = async (
         isTimeSeriesFlag = false;
         // An instant query returns a "vector" (one `value` per series), a range query a "matrix".
         if (it?.resultType !== "vector" && it?.resultType !== "matrix") return [];
-        const room = Math.max(0, metricCellCap - metricCellsSeen);
+        const room = metricCellAllocs[index] ?? 0;
         metricCellsSeen += it?.result?.length ?? 0;
-        return (it?.result ?? [])
-          .slice(0, room)
-          .map((metric: PromQLMetricResult) =>
-            buildPromQLMetricCell(
-              metric,
-              nameOf(seriesNames, metric.metric, index),
-              panelSchema,
-              seriesOverrides,
-              metricColors,
-              legendExprOf(panelSchema.queries, metadata, parentQueryIndex[index]),
-            ),
+        return (it?.result ?? []).slice(0, room).map((metric: PromQLMetricResult) => {
+          const built = buildPromQLMetricCell(
+            metric,
+            nameOf(seriesNames, metric.metric, index),
+            panelSchema,
+            seriesOverrides,
+            metricColors,
+            legendExprOf(panelSchema.queries, metadata, parentQueryIndex[index]),
           );
+          if (!nameSuffixes[index]) built.cell._queryIndex = index;
+          built.cell._panelQueryIndex = parentQueryIndex[index];
+          return built;
+        });
       }
       default: {
         return [];
@@ -1472,8 +1514,12 @@ export const convertPromQLData = async (
     if (built.length === 0 && showsMissingValue(panelSchema.config)) {
       built.push(buildPromQLMetricCell({}, "", panelSchema, seriesOverrides, metricColors));
     }
-    if (metricCellsSeen > metricCellCap) {
-      setSeriesLimit(metricCellCap, extras.seriesLimit?.total ?? metricCellsSeen, metricCellCap);
+    if (totalSeries > metricCellCap || metricCellsSeen > metricCellCap) {
+      setSeriesLimit(
+        built.length,
+        extras.seriesLimit?.total ?? Math.max(totalSeries, metricCellsSeen),
+        metricCellCap,
+      );
     }
     options.series = layoutPromQLMetric(options, built, panelSchema, chartPanelRef?.value);
   }

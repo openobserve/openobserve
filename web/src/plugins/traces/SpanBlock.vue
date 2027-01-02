@@ -108,7 +108,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="span-block-duration"
         >
           <div>
-            {{ formatTimeWithSuffix(span.durationUs) }}
+            {{ formatTraceDuration(span.durationUs) }}
           </div>
         </div>
       </div>
@@ -119,7 +119,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts">
 import { defineComponent, computed, ref, onMounted, onBeforeUnmount, watch } from "vue";
 import useTraces from "@/composables/useTraces";
-import { formatTimeWithSuffix } from "@/utils/zincutils";
+import { formatTraceDuration } from "@/utils/formatters";
 import { useStore } from "vuex";
 import { useI18nTyped } from "@/types/i18n";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -529,7 +529,7 @@ export default defineComponent({
 
     return {
       t,
-      formatTimeWithSuffix,
+      formatTraceDuration,
       selectSpan,
       selectSpanEvent,
       leftPosition,

@@ -225,12 +225,14 @@ describe("ConfigPanel", () => {
         wrapper
           .findAllComponents({ name: "OInput" })
           .find((c: any) => c.attributes("data-test") === "dashboard-config-gauge-max");
+      const shownError = () => maxInput()?.find("[data-test-error-text]");
       const data = gaugeData({ min: 20, max: 10 });
       wrapper = createWrapper({ dashboardPanelData: data });
-      expect(maxInput()?.props("errorMessage")).toBeTruthy();
+      expect(shownError()?.text()).toBe("Gauge min value must be lower than max value");
       data.data.queries[0].config.max = 50;
       await wrapper.vm.$nextTick();
       expect(maxInput()?.props("errorMessage")).toBeUndefined();
+      expect(shownError()?.exists()).toBe(false);
     });
 
     it("offers the end labels switch and value mappings", () => {
@@ -648,8 +650,13 @@ describe("ConfigPanel", () => {
       expect(thicknessInput().props("modelValue")).toBe(0);
       expect(thicknessInput().props("errorMessage")).toBeTruthy();
 
+      expect(thicknessInput().find("[data-test-error-text]").exists()).toBe(true);
+
       await thicknessInput().vm.$emit("update:modelValue", "11");
       expect(thicknessInput().props("errorMessage")).toBeTruthy();
+
+      await thicknessInput().vm.$emit("update:modelValue", "3");
+      expect(thicknessInput().find("[data-test-error-text]").exists()).toBe(false);
     });
 
     it("clears an emptied field and restores the default on blur", async () => {
@@ -1159,31 +1166,53 @@ describe("ConfigPanel", () => {
         config: { ...mockDashboardPanelData.data.config, show_legends: true, ...config },
       },
     });
-    const toggleOf = () =>
+    const pickerOf = () =>
       wrapper
-        .findAllComponents({ name: "OToggleGroup" })
-        .find((group: any) => group.text().includes("Legend values"));
+        .findAllComponents({ name: "OSelect" })
+        .find((select: any) => select.attributes("data-test") === "dashboard-config-legend-values");
+    const offered = () =>
+      pickerOf()
+        ?.props("options")
+        .map((option: any) => option.label);
 
     it.each(["pie", "donut"])(
       "reads unset as none and writes value and percent for %s",
       async (type) => {
         const panel: any = panelOf(type);
         wrapper = createWrapper({ dashboardPanelData: panel });
-        expect(toggleOf()?.props("modelValue")).toEqual([]);
-        expect(toggleOf()?.text()).toContain("ValuePercent");
-        await toggleOf()?.vm.$emit("update:modelValue", ["percent", "value"]);
+        expect(pickerOf()?.props("modelValue")).toEqual([]);
+        expect(offered()).toEqual(["Value", "Percent"]);
+        await pickerOf()?.vm.$emit("update:modelValue", ["percent", "value"]);
         expect(panel.data.config.legend_values).toEqual(["value", "percent"]);
-        await toggleOf()?.vm.$emit("update:modelValue", []);
+        await pickerOf()?.vm.$emit("update:modelValue", []);
         expect(panel.data.config.legend_values).toEqual([]);
       },
     );
 
-    it("is absent when the legend is hidden or the chart is not a pie", () => {
-      wrapper = createWrapper({ dashboardPanelData: panelOf("pie", { show_legends: false }) });
-      expect(toggleOf()).toBeUndefined();
-      wrapper.unmount();
-      wrapper = createWrapper({ dashboardPanelData: panelOf("bar") });
-      expect(toggleOf()).toBeUndefined();
+    it("offers a line chart the values its legend table lists", async () => {
+      const panel: any = panelOf("line");
+      wrapper = createWrapper({ dashboardPanelData: panel });
+      expect(offered()).toEqual(["Min", "Max", "Mean", "Last"]);
+      expect(pickerOf()?.props("multiple")).toBe(true);
+      await pickerOf()?.vm.$emit("update:modelValue", ["mean", "max"]);
+      expect(panel.data.config.legend_values).toEqual(["max", "mean"]);
+    });
+
+    it("shows only picks the chart type offers, and keeps a pie's picks while it is a bar", () => {
+      const panel: any = panelOf("bar", { legend_values: ["value", "percent"] });
+      wrapper = createWrapper({ dashboardPanelData: panel });
+      expect(pickerOf()?.props("modelValue")).toEqual([]);
+      expect(panel.data.config.legend_values).toEqual(["value", "percent"]);
+    });
+
+    it("is absent when the legend is hidden or the chart lists no values", () => {
+      for (const type of ["pie", "line"]) {
+        wrapper = createWrapper({ dashboardPanelData: panelOf(type, { show_legends: false }) });
+        expect(pickerOf()).toBeUndefined();
+        wrapper.unmount();
+      }
+      wrapper = createWrapper({ dashboardPanelData: panelOf("h-bar") });
+      expect(pickerOf()).toBeUndefined();
     });
   });
 

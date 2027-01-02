@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::borrow::Cow;
+
 use arrow_schema::Schema;
 use hashbrown::HashMap;
 use proto::prometheus_rpc;
@@ -79,6 +81,8 @@ pub const NAME_LABEL: &str = "__name__";
 pub const TYPE_LABEL: &str = "__type__";
 pub const HASH_LABEL: &str = "__hash__";
 pub const VALUE_LABEL: &str = "value";
+/// Where a label named `value` is stored, named the way Prometheus renames a conflicting label.
+pub const EXPORTED_VALUE_LABEL: &str = "exported_value";
 pub const BUCKET_LABEL: &str = "le";
 pub const QUANTILE_LABEL: &str = "quantile";
 pub const METADATA_LABEL: &str = "prom_metadata"; // for schema metadata key
@@ -89,6 +93,8 @@ pub const STALE_NAN_BITS: u64 = 0x7ff0_0000_0000_0002;
 pub const EXEMPLARS_STREAM_SUFFIX: &str = "_exemplars";
 /// The stream a histogram's buckets degrade into; `le` on it is what marks a histogram family.
 pub const BUCKET_STREAM_SUFFIX: &str = "_bucket";
+/// The streams that hold a histogram's rows; none are written under its plain name.
+pub const CLASSIC_HISTOGRAM_SUFFIXES: [&str; 3] = [BUCKET_STREAM_SUFFIX, "_count", "_sum"];
 
 /// Columns that metrics ingestion may exclude when deriving [`HASH_LABEL`].
 ///
@@ -112,6 +118,15 @@ pub const METRICS_HASH_EXCLUDED_LABELS: &[&str] = &[
 
 /// Hashed labels a metric cannot lose: its name, and the ones a distribution's series hang on.
 pub const METRICS_STRUCTURAL_LABELS: &[&str] = &[NAME_LABEL, BUCKET_LABEL, QUANTILE_LABEL];
+
+/// The column a label is stored in: the `value` column holds the sample, never a label.
+pub fn metric_label_storage_name(name: Cow<'_, str>) -> Cow<'_, str> {
+    if name == VALUE_LABEL {
+        Cow::Borrowed(EXPORTED_VALUE_LABEL)
+    } else {
+        name
+    }
+}
 
 /// The stream that holds `metric`'s exemplars.
 pub fn exemplars_stream_name(metric: &str) -> String {
@@ -193,6 +208,16 @@ pub enum MetricType {
     Empty,
 }
 
+impl MetricType {
+    /// Whether the metric's rows go to suffixed streams, so its plain name may never get a stream.
+    pub fn is_family(self) -> bool {
+        matches!(
+            self,
+            Self::Histogram | Self::GaugeHistogram | Self::ExponentialHistogram | Self::Summary
+        )
+    }
+}
+
 impl From<prometheus_rpc::metric_metadata::MetricType> for MetricType {
     fn from(mt: prometheus_rpc::metric_metadata::MetricType) -> Self {
         use prometheus_rpc::metric_metadata::MetricType as ProtoMetricType;
@@ -242,6 +267,13 @@ impl Metadata {
             help: String::new(),
             unit: String::new(),
         }
+    }
+
+    /// Whether this is the metadata of the family `stream` is a suffixed member of, not its own.
+    pub fn is_family_of(&self, stream: &str) -> bool {
+        CLASSIC_HISTOGRAM_SUFFIXES
+            .iter()
+            .any(|suffix| stream.strip_suffix(suffix) == Some(self.metric_family_name.as_str()))
     }
 }
 

@@ -16,6 +16,7 @@
 use std::{collections::HashMap as stdHashMap, sync::LazyLock as Lazy};
 
 use async_trait::async_trait;
+use chrono::NaiveDate;
 use config::{
     get_config,
     meta::{
@@ -26,7 +27,7 @@ use config::{
             StreamStats, StreamType,
         },
     },
-    utils::time::{hour_micros, second_micros},
+    utils::time::{DAY_MICRO_SECS, end_of_the_day, hour_micros, second_micros},
 };
 
 use crate::{
@@ -188,7 +189,7 @@ pub trait FileList: Sync + Send + 'static {
     ) -> Result<Vec<FileKey>>;
     async fn query_by_ids(
         &self,
-        ids: &[i64],
+        ids: &[FileId],
         time_range: Option<(i64, i64)>,
     ) -> Result<Vec<FileKey>>;
     async fn query_ids(
@@ -598,7 +599,7 @@ pub async fn query_for_bloom(
 
 #[inline]
 #[tracing::instrument(name = "infra:file_list:query_db_by_ids", skip_all)]
-pub async fn query_by_ids(ids: &[i64], time_range: Option<(i64, i64)>) -> Result<Vec<FileKey>> {
+pub async fn query_by_ids(ids: &[FileId], time_range: Option<(i64, i64)>) -> Result<Vec<FileKey>> {
     if ids.is_empty() {
         return Ok(Vec::default());
     }
@@ -924,6 +925,17 @@ pub async fn local_cache_gc() -> Result<()> {
     Ok(())
 }
 
+/// Days since 1970-01-01 of a `YYYY/MM/DD/HH` date key, 0 when it has another format.
+pub fn date_key_to_day(date: &str) -> i32 {
+    match date.rsplit_once('/') {
+        // the lookup by day reads `date >= day/00`, which a shorter key would miss
+        Some((day, hour)) if day.len() == 10 && hour >= "00" => {
+            NaiveDate::parse_from_str(day, "%Y/%m/%d").map_or(0, |day| day.to_epoch_days())
+        }
+        _ => 0,
+    }
+}
+
 /// `{org}/{type}/{name}` as file list dumps key it, `{org}/file_list/{name}_{type}`.
 fn dump_stream_key(stream: &str) -> Option<String> {
     let mut parts = stream.splitn(3, '/');
@@ -977,6 +989,23 @@ fn stream_key_length_violation(
     })
 }
 
+/// The ranges a file lookup runs one by one: one per day when `by_day` and it spans 1 to 30 days.
+fn day_partitions((time_start, time_end): (i64, i64), by_day: bool) -> Vec<(i64, i64)> {
+    let span = time_end.saturating_sub(time_start);
+    if !by_day || span <= DAY_MICRO_SECS || span > DAY_MICRO_SECS * 30 {
+        return vec![(time_start, time_end)];
+    }
+    let mut partitions = Vec::new();
+    let mut start = time_start;
+    while start < time_end {
+        // The lookup excludes the end, so a day ends where the next one starts.
+        let end = end_of_the_day(start).saturating_add(1).min(time_end);
+        partitions.push((start, end));
+        start = end;
+    }
+    partitions
+}
+
 /// The level bounding `max_ts` of a query ending at `time_end`, see [`day_max_ts_level`].
 pub async fn max_ts_bound_level(
     org_id: &str,
@@ -1001,7 +1030,8 @@ fn day_max_ts_level(
     time_end: i64,
 ) -> PartitionTimeLevel {
     let daily = Some(PartitionTimeLevel::Daily);
-    if history.level_at(time_end) == daily || history.level_at(time_end + hour_micros(1)) == daily {
+    let an_hour_later = time_end.saturating_add(hour_micros(1));
+    if history.level_at(time_end) == daily || history.level_at(an_hour_later) == daily {
         PartitionTimeLevel::Daily
     } else {
         level
@@ -1026,7 +1056,7 @@ pub fn query_retention_level(stream_type: StreamType) -> PartitionTimeLevel {
 }
 
 pub fn calculate_max_ts_upper_bound(time_end: i64, level: PartitionTimeLevel) -> i64 {
-    time_end + second_micros(level.duration())
+    time_end.saturating_add(second_micros(level.duration()))
 }
 
 #[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
@@ -1185,6 +1215,9 @@ pub struct FileId {
     pub original_size: i64,
     #[sqlx(default)]
     pub deleted: bool,
+    /// Days since 1970-01-01 of the file's `date`, 0 when unknown.
+    #[sqlx(default)]
+    pub day: i32,
 }
 
 #[derive(Clone, Debug, Default, sqlx::FromRow)]
@@ -1213,6 +1246,26 @@ mod tests {
             assert_eq!(dump_stream_key(live).as_deref(), dumped);
         }
         assert_eq!(day_start_key("2026/01/02/13"), "2026/01/02/00");
+    }
+
+    #[test]
+    fn test_date_key_to_day() {
+        for (date, day) in [
+            ("1970/01/02/00", 1),
+            ("2024/02/29/23", 19782),
+            ("2024/03/01/00", 19783),
+            ("2025/12/31/23", 20453),
+            ("2026/01/01/00", 20454),
+            // unknown, the lookup falls back to the whole time range
+            ("", 0),
+            ("2026/01/01", 0),
+            ("2026/01/01/", 0),
+            ("2026/1/1/00", 0),
+            ("2026/02/30/00", 0),
+            ("2026-01-01/00", 0),
+        ] {
+            assert_eq!(date_key_to_day(date), day, "{date}");
+        }
     }
 
     #[test]
@@ -1627,6 +1680,32 @@ mod tests {
             day_max_ts_level(&StreamPartitionTimeLevel::default(), Hourly, DAY),
             Hourly
         );
+        for time_end in [i64::MIN, i64::MAX] {
+            assert_eq!(day_max_ts_level(&history, Hourly, time_end), Hourly);
+        }
+    }
+
+    #[test]
+    fn test_day_partitions_cover_the_range_up_to_the_i64_limits() {
+        const DAY: i64 = 1_790_640_000_000_000; // 2026-09-29T00:00:00Z
+        let days = DAY_MICRO_SECS;
+        assert_eq!(
+            day_partitions((DAY + 5, DAY + days + 7), true),
+            [(DAY + 5, DAY + days), (DAY + days, DAY + days + 7)]
+        );
+        for (range, by_day, count) in [
+            ((DAY + 5, DAY + days + 7), false, 1),
+            ((DAY, DAY + days), true, 1),
+            ((DAY, DAY + 31 * days), true, 1),
+            ((i64::MIN, i64::MAX), true, 1),
+            ((i64::MIN, i64::MIN + 2 * days), true, 3),
+            ((i64::MAX - 2 * days, i64::MAX), true, 3),
+        ] {
+            let parts = day_partitions(range, by_day);
+            assert_eq!(parts.len(), count, "{range:?}");
+            assert_eq!((parts[0].0, parts[count - 1].1), range);
+            assert!(parts.windows(2).all(|w| w[0].1 == w[1].0), "{range:?}");
+        }
     }
 
     #[test]
@@ -1639,6 +1718,10 @@ mod tests {
         assert_eq!(
             calculate_max_ts_upper_bound(end, PartitionTimeLevel::Daily),
             end + second_micros(86400)
+        );
+        assert_eq!(
+            calculate_max_ts_upper_bound(i64::MAX, PartitionTimeLevel::Daily),
+            i64::MAX
         );
     }
 

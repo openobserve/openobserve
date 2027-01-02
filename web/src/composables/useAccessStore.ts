@@ -366,6 +366,11 @@ const ROUTE_OVERRIDES: RouteOverride[] = [
     resource: "dashboards",
     permissions: { POST: "update", DELETE: "update" },
   },
+  {
+    path: /^\/[^/]+\/alerts\/destinations\/[^/]+\/(test|jira\/setup)$/,
+    resource: "destinations",
+    permissions: { POST: "update" },
+  },
   { path: /^\/[^/]+\/pipelines\/backfill$/, resource: "pipelines", permissions: { GET: "list" } },
   {
     path: /^\/[^/]+\/pipelines\/[^/]+\/backfill$/,

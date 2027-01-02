@@ -16,9 +16,9 @@
 use std::{
     sync::{
         Arc, LazyLock as Lazy,
-        atomic::{AtomicU8, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 pub use async_nats::Event as NatsEvent;
@@ -34,9 +34,11 @@ use config::{
 };
 use futures::{Stream, StreamExt, TryStreamExt};
 use hashbrown::HashMap;
+use parking_lot::RwLock;
 use tokio::{
     sync::{Mutex, OnceCell, mpsc, watch},
     task::JoinHandle,
+    time::Instant,
 };
 
 use crate::{
@@ -58,18 +60,20 @@ const KV_WATCH_BACKOFF_MAX: u64 = 30; // seconds
 const KV_WATCH_MAX_ERRORS: usize = 3;
 // how long a key listing waits for the next entry before asking whether one is left
 const KEYS_STALL_CHECK: Duration = Duration::from_secs(1);
-// Even when the watcher is silent the key is re-checked this often (seconds).
-const LOCKER_WATCHER_CHECK_TTL: u64 = 1;
-const LOCKER_WATCHER_UPDATE_TTL: i64 = 10;
-const LOCKER_STATE_LOCKING: u8 = 1;
-const LOCKER_STATE_RELEASED: u8 = 2;
-const LOCKER_STATE_LOST: u8 = 3;
+/// Life of a lock without a renewal.
+const LOCK_LEASE_SECS: i64 = 10;
+const LOCK_RENEW_INTERVAL: Duration = Duration::from_secs(3);
+/// Longest pause between two attempts of a waiter; a release message ends it early.
+const LOCK_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+const LOCK_REREAD_INTERVAL: Duration = Duration::from_millis(5);
 
 static NATS_CLIENT: OnceCell<Client> = OnceCell::const_new();
 /// Slow-consumer events of the shared client; a subscription's id is private, so only a count.
 static SLOW_CONSUMER_EVENTS: AtomicU64 = AtomicU64::new(0);
-static LOCAL_LOCKER: Lazy<Mutex<HashMap<String, Arc<Mutex<bool>>>>> =
-    Lazy::new(|| Mutex::new(HashMap::new()));
+static LOCAL_LOCKER: Lazy<parking_lot::Mutex<HashMap<String, Arc<Mutex<()>>>>> =
+    Lazy::new(Default::default);
+/// Resolved again after an attempt to take a lock failed on it.
+static LOCKER_BUCKET: RwLock<Option<jetstream::kv::Store>> = RwLock::new(None);
 
 pub struct NatsDb {
     prefix: String,
@@ -641,27 +645,31 @@ impl super::Db for NatsDb {
 
 pub(crate) struct Locker {
     pub key: String,
+    bucket_key: String,
     lock_id: String,
-    // 0: init, 1: locking, 2: released, 3: lost to another holder or expired
-    state: Arc<AtomicU8>,
-    lost: Arc<watch::Sender<bool>>,
-    tx: Option<mpsc::Sender<()>>,
-    keep_alive: Mutex<Option<JoinHandle<()>>>,
+    lost: watch::Sender<bool>,
+    /// Dropping it releases the lock just like `unlock` does.
+    released: watch::Sender<bool>,
+    /// Fed by the keep-alive, which closes it once the key is purged or lost.
+    lease: Option<watch::Receiver<Lease>>,
 }
 
 impl Locker {
     pub(crate) fn new(key: &str) -> Self {
+        // Without the slash the first path segment would name another bucket.
+        let slash = if key.starts_with('/') { "" } else { "/" };
+        let key = format!("{slash}{key}");
         Self {
             key: format!("/locker{key}"),
+            bucket_key: key_encode(&key),
             lock_id: ider::ksuid(),
-            state: Arc::new(AtomicU8::new(0)),
-            lost: Arc::new(watch::channel(false).0),
-            tx: None,
-            keep_alive: Mutex::new(None),
+            lost: watch::channel(false).0,
+            released: watch::channel(false).0,
+            lease: None,
         }
     }
 
-    /// Turns `true` once the keep-alive finds the lock taken over or expired.
+    /// Turns `true` once the lock is found taken over by another holder or expired.
     pub(crate) fn lost_signal(&self) -> watch::Receiver<bool> {
         self.lost.subscribe()
     }
@@ -669,222 +677,229 @@ impl Locker {
     /// lock with timeout, 0 means use default timeout, unit: second
     pub(crate) async fn lock(&mut self, timeout: u64) -> Result<()> {
         let cfg = get_config();
-        let (bucket, new_key) = get_bucket_by_key(&cfg.nats.prefix, &self.key).await?;
         let timeout = if timeout == 0 {
             cfg.nats.lock_wait_timeout
         } else {
             timeout
-        } as i64;
-        let key = key_encode(new_key);
-
-        // check local global locker
-        let mut local_mutex = LOCAL_LOCKER.lock().await;
-        let locker = match local_mutex.get(&key) {
-            Some(v) => v.clone(),
-            None => {
-                let locker = Arc::new(Mutex::new(false));
-                local_mutex.insert(key.clone(), locker.clone());
-                locker
-            }
         };
-        drop(local_mutex);
-        let expiration = now_micros() + second_micros(timeout);
-        let Ok(_lock_guard) = tokio::time::timeout(remaining(expiration), locker.lock()).await
-        else {
-            return Err(Error::Message(format!(
-                "nats lock for key: {}, acquire timeout in {timeout}s",
-                self.key
-            )));
+        let deadline = Instant::now() + Duration::from_secs(timeout);
+        let timed_out = format!(
+            "nats lock for key: {}, acquire timeout in {timeout}s",
+            self.key
+        );
+        let queue = local_queue(&self.bucket_key);
+        let Ok(_turn) = tokio::time::timeout_at(deadline, queue.lock_owned()).await else {
+            return Err(Error::Message(timed_out));
         };
-
-        // removes locks that are expired or acquired by nodes that are no longer alive
-        _ = check_exist_lock(&bucket, &key, &self.key).await?;
-
-        let mut last_err: Option<String>;
-        let mut revision = 0;
-
-        // Always try once, so a deadline spent queueing locally is never reported as acquired.
+        // A turn that is ready when the timer fires wins, so it can come after the deadline.
+        if Instant::now() >= deadline {
+            return Err(Error::Message(timed_out));
+        }
+        let subject = format!("$KV.{}locker.{}", cfg.nats.prefix, self.bucket_key);
+        let mut writes = None;
+        let mut purged = 0;
+        let mut purged_at = Instant::now();
         loop {
-            // The waits above can outlast the lock's own expiry, so each attempt sets a new one.
-            let value = Bytes::from(format!(
-                "{}:{}:{}",
-                self.lock_id,
-                cluster::LOCAL_NODE.uuid,
-                now_micros() + second_micros(LOCKER_WATCHER_UPDATE_TTL)
-            ));
-            match bucket.create(&key, value).await {
-                Ok(created) => {
-                    self.state.store(LOCKER_STATE_LOCKING, Ordering::SeqCst);
-                    revision = created;
-                    last_err = None;
-                    break;
-                }
-                Err(err) => {
-                    // created error, means the key locked by other thread, wait and retry
-                    last_err = Some(err.to_string());
-                    if expiration <= now_micros() {
-                        break;
-                    }
-                    // The holder may keep the key far past our timeout, so never wait beyond it.
-                    let wait = wait_for_delete(&bucket, &key, &self.key);
-                    if let Ok(Err(e)) = tokio::time::timeout(remaining(expiration), wait).await {
-                        log::error!("nats wait_for_delete key: {key}, error: {e}");
-                    }
+            let (failure, held) = match self.attempt().await {
+                Ok(Attempt::Acquired) => return Ok(()),
+                Ok(Attempt::Held(revision)) => (Error::Message(timed_out.clone()), revision),
+                Err(e) => {
+                    log::warn!("{e}");
+                    (e, None)
                 }
             };
-        }
-        if let Some(err) = last_err {
-            if err.contains("key already exists") {
-                return Err(Error::Message(format!(
-                    "nats lock for key: {}, acquire timeout in {timeout}s",
-                    self.key
-                )));
+            if let Some(writes) = &mut writes {
+                let pause = pause_after(held, purged, purged_at.elapsed());
+                let until = deadline.min(Instant::now() + pause);
+                if let Ok(revision) = tokio::time::timeout_at(until, next_purge(writes)).await {
+                    purged = revision;
+                    purged_at = Instant::now();
+                }
             } else {
-                return Err(Error::Message(format!(
-                    "nats lock for key: {}, error: {err}",
-                    self.key
-                )));
+                // Not a KV watch, which would leave a consumer on the server for every wait.
+                let subscribed = get_nats_client().await.subscribe(subject.clone()).await;
+                writes = Some(subscribed.map_err(|e| self.error(e))?);
+            }
+            if Instant::now() >= deadline {
+                return Err(failure);
             }
         }
-
-        self.start_keep_alive(bucket, key, revision).await;
-        Ok(())
     }
 
     /// One attempt that never waits; `false` when another holder has the key.
     pub(crate) async fn try_lock(&mut self) -> Result<bool> {
-        let cfg = get_config();
-        let (bucket, new_key) = get_bucket_by_key(&cfg.nats.prefix, &self.key).await?;
-        let now = now_micros();
-        let value = Bytes::from(format!(
-            "{}:{}:{}",
-            self.lock_id,
-            cluster::LOCAL_NODE.uuid,
-            now + second_micros(LOCKER_WATCHER_UPDATE_TTL)
-        ));
-        let key = key_encode(new_key);
-
-        let mut local_mutex = LOCAL_LOCKER.lock().await;
-        let locker = local_mutex
-            .entry(key.clone())
-            .or_insert_with(|| Arc::new(Mutex::new(false)))
-            .clone();
-        drop(local_mutex);
-        let Ok(_lock_guard) = locker.try_lock() else {
+        let Ok(_turn) = local_queue(&self.bucket_key).try_lock_owned() else {
             return Ok(false);
         };
-
-        _ = check_exist_lock(&bucket, &key, &self.key).await?;
-        let revision = match bucket.create(&key, value).await {
-            Ok(revision) => revision,
-            Err(err) if err.to_string().contains("key already exists") => return Ok(false),
-            Err(err) => {
-                return Err(Error::Message(format!(
-                    "nats lock for key: {}, error: {err}",
-                    self.key
-                )));
-            }
-        };
-        self.state.store(LOCKER_STATE_LOCKING, Ordering::SeqCst);
-        self.start_keep_alive(bucket, key, revision).await;
-        Ok(true)
+        Ok(self.attempt().await? == Attempt::Acquired)
     }
 
-    async fn start_keep_alive(&mut self, bucket: jetstream::kv::Store, key: String, revision: u64) {
-        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
-        self.tx = Some(tx);
-        let lock_id = self.lock_id.clone();
-        let lock_key = self.key.clone();
-        let bucket_key = key;
-        let state = self.state.clone();
-        let lost = self.lost.clone();
-        let handle = tokio::task::spawn(async move {
-            let held = HeldLock {
-                bucket: &bucket,
-                key: &bucket_key,
-                orig_key: &lock_key,
-                lock_id: &lock_id,
-            };
-            if let Err(e) = keep_alive_lock(&mut rx, held, revision, &state, &lost).await {
-                log::error!("nats keep alive for key: {lock_key}, error: {e}");
-            }
-        });
-        *self.keep_alive.lock().await = Some(handle);
+    /// Answers from what the keep-alive last wrote, without asking NATS.
+    pub(crate) fn owned_revision(&self) -> Result<u64> {
+        let ended = *self.released.borrow() || *self.lost.borrow();
+        self.lease
+            .as_ref()
+            .map(|lease| *lease.borrow())
+            .filter(|lease| !ended && lease.expires > now_micros())
+            .map(|lease| lease.revision)
+            .ok_or_else(|| Error::LockLost(self.key.clone()))
     }
 
-    pub(crate) async fn owned_revision(&self) -> Result<u64> {
-        let cfg = get_config();
-        let (bucket, new_key) = get_bucket_by_key(&cfg.nats.prefix, &self.key).await?;
-        held_on_leader(&bucket, &key_encode(new_key), &self.lock_id)
-            .await?
-            .filter(|(_, value)| {
-                value
-                    .split(|b| *b == b':')
-                    .next_back()
-                    .and_then(|value| std::str::from_utf8(value).ok())
-                    .and_then(|value| value.parse::<i64>().ok())
-                    .is_some_and(|expires| expires > now_micros())
-            })
-            .map(|(revision, _)| revision)
-            .ok_or_else(|| Error::Message("service signals lease lost".to_string()))
-    }
-
+    /// Returns once the key is purged; the release goes on when the caller stops waiting for it.
     pub(crate) async fn unlock(&self) -> Result<()> {
-        if self.state.load(Ordering::SeqCst) != LOCKER_STATE_LOCKING {
-            return Ok(());
+        self.released.send_replace(true);
+        if let Some(mut lease) = self.lease.clone() {
+            while lease.changed().await.is_ok() {}
         }
+        Ok(())
+    }
 
-        let cfg = get_config();
-        let (bucket, new_key) = get_bucket_by_key(&cfg.nats.prefix, &self.key).await?;
-        let key = key_encode(new_key);
-        self.state.store(LOCKER_STATE_RELEASED, Ordering::SeqCst);
-        if let Some(tx) = self.tx.as_ref()
-            && let Err(e) = tx.send(()).await
-        {
-            log::error!("nats unlock sender for key: {}, error: {e}", self.key);
+    /// Writes the lock only over the revision that was read as free.
+    async fn attempt(&mut self) -> Result<Attempt> {
+        let attempt = self.read_and_write().await;
+        if attempt.is_err() {
+            *LOCKER_BUCKET.write() = None;
         }
+        attempt
+    }
 
-        // An in-flight keep-alive `update` could otherwise land after the purge below.
-        let keep_alive = self.keep_alive.lock().await.take();
-        if let Some(handle) = keep_alive
-            && let Err(e) = handle.await
-        {
-            log::error!(
-                "nats unlock keep alive join for key: {}, error: {e}",
-                self.key
-            );
-        }
-        let Some((revision, _)) = held_on_leader(&bucket, &key, &self.lock_id).await? else {
-            return Ok(());
-        };
-        match bucket.purge_expect_revision(&key, Some(revision)).await {
-            Ok(()) => Ok(()),
-            // A takeover, or our own late renewal, which expires by itself.
-            Err(e) if is_revision_conflict(&e) => Ok(()),
-            Err(e) => {
-                log::error!("nats unlock for key: {}, error: {e}", self.key);
-                Err(Error::Message("nats unlock error".to_string()))
+    async fn read_and_write(&mut self) -> Result<Attempt> {
+        let bucket = locker_bucket().await.map_err(|e| self.error(e))?;
+        let entry = bucket
+            .entry(&self.bucket_key)
+            .await
+            .map_err(|e| self.error(e))?;
+        let revision = match entry {
+            Some(entry) if is_live(entry.operation, &entry.value, now_micros()) => {
+                return Ok(Attempt::Held(Some(entry.revision)));
             }
+            Some(entry) => entry.revision,
+            None => 0,
+        };
+        let (value, expires) = new_lock_value(&self.lock_id);
+        match bucket.update(&self.bucket_key, value, revision).await {
+            Ok(revision) => {
+                self.keep_alive(bucket, Lease { revision, expires });
+                Ok(Attempt::Acquired)
+            }
+            Err(e) if is_revision_conflict(&e) => Ok(Attempt::Held(None)),
+            Err(e) => Err(self.error(e)),
         }
     }
-}
 
-/// A lock this process holds, as the keep-alive task sees it.
-struct HeldLock<'a> {
-    bucket: &'a jetstream::kv::Store,
-    key: &'a str,
-    orig_key: &'a str,
-    lock_id: &'a str,
+    fn keep_alive(&mut self, bucket: jetstream::kv::Store, lease: Lease) {
+        let (sender, receiver) = watch::channel(lease);
+        self.lease = Some(receiver);
+        let keep_alive = KeepAlive {
+            bucket,
+            key: self.key.clone(),
+            bucket_key: self.bucket_key.clone(),
+            lock_id: self.lock_id.clone(),
+            lost: self.lost.clone(),
+            released: self.released.subscribe(),
+            lease: sender,
+        };
+        tokio::spawn(keep_alive.run());
+    }
+
+    fn error(&self, e: impl std::fmt::Display) -> Error {
+        Error::Message(format!("nats lock for key: {}, error: {e}", self.key))
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum Renewal {
-    /// The key now carries this revision.
-    Renewed(u64),
-    /// A transient failure; try again on the next tick.
-    Retry,
-    /// Another holder owns the key.
-    Lost,
+enum Attempt {
+    Acquired,
+    /// Another holder has the key, at this revision unless it won the race for our write.
+    Held(Option<u64>),
+}
+
+/// What the holder last wrote: the key's revision and when the lock ends, in Unix micros.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Lease {
+    revision: u64,
+    expires: i64,
+}
+
+/// Owns a taken lock: renews it until it is released, and then purges it, or until it is lost.
+struct KeepAlive {
+    bucket: jetstream::kv::Store,
+    key: String,
+    bucket_key: String,
+    lock_id: String,
+    lost: watch::Sender<bool>,
+    released: watch::Receiver<bool>,
+    lease: watch::Sender<Lease>,
+}
+
+impl KeepAlive {
+    async fn run(mut self) {
+        let first = Instant::now() + LOCK_RENEW_INTERVAL;
+        let mut ticker = tokio::time::interval_at(first, LOCK_RENEW_INTERVAL);
+        loop {
+            let expires = self.lease.borrow().expires;
+            tokio::select! {
+                biased;
+                // Also ends when the `Locker` is dropped, which closes the channel.
+                _ = self.released.changed() => return self.purge().await,
+                _ = tokio::time::sleep(remaining(expires)) => break,
+                _ = ticker.tick() => {}
+            }
+            match tokio::time::timeout(remaining(expires), self.renew()).await {
+                Ok(Ok(Some(lease))) => {
+                    self.lease.send_replace(lease);
+                }
+                Ok(Ok(None)) | Err(_) => break,
+                Ok(Err(e)) => log::error!("nats keep alive for key: {}, error: {e}", self.key),
+            }
+        }
+        // The lock can end while a release already waits for the renewal above.
+        if let Ok(false) = self.released.has_changed() {
+            log::error!(
+                "nats keep alive for key: {} lost the lock (taken over or expired)",
+                self.key
+            );
+            self.lost.send_replace(true);
+        }
+    }
+
+    /// The renewed lease, or `None` when another holder has the key.
+    async fn renew(&self) -> Result<Option<Lease>> {
+        let (value, expires) = new_lock_value(&self.lock_id);
+        let revision = self.lease.borrow().revision;
+        match self.bucket.update(&self.bucket_key, value, revision).await {
+            Ok(revision) => Ok(Some(Lease { revision, expires })),
+            // A renewal that timed out may have landed, and then the key is still ours.
+            Err(e) if is_revision_conflict(&e) => self.lease_on_leader().await,
+            Err(e) => Err(Error::Message(e.to_string())),
+        }
+    }
+
+    /// Asks the stream leader: other replicas can lag behind the write that caused the conflict.
+    async fn lease_on_leader(&self) -> Result<Option<Lease>> {
+        let subject = format!("{}{}", self.bucket.prefix, self.bucket_key);
+        let stream = &self.bucket.stream;
+        match stream.get_last_raw_message_by_subject(&subject).await {
+            Ok(last) => Ok(own_lease(&self.lock_id, &last.payload, last.sequence)),
+            Err(e) if e.kind() == jetstream::stream::LastRawMessageErrorKind::NoMessageFound => {
+                Ok(None)
+            }
+            Err(e) => Err(Error::Message(e.to_string())),
+        }
+    }
+
+    async fn purge(&self) {
+        let revision = self.lease.borrow().revision;
+        let purge = self
+            .bucket
+            .purge_expect_revision(&self.bucket_key, Some(revision));
+        match purge.await {
+            Err(e) if !is_revision_conflict(&e) => {
+                log::error!("nats unlock for key: {}, error: {e}", self.key);
+            }
+            _ => {}
+        }
+    }
 }
 
 pub async fn get_nats_client() -> &'static Client {
@@ -1094,211 +1109,75 @@ fn remaining(expiration_micros: i64) -> Duration {
     Duration::from_micros((expiration_micros - now_micros()).max(0) as u64)
 }
 
-async fn wait_for_delete(bucket: &jetstream::kv::Store, key: &str, orig_key: &str) -> Result<()> {
-    let mut ticker =
-        tokio::time::interval(tokio::time::Duration::from_secs(LOCKER_WATCHER_CHECK_TTL));
-    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut watcher = bucket.watch(key).await?;
-    let mut stream_exited = false;
-    loop {
-        // NATS watch streams can terminate on their own; reconnect when one does.
-        if stream_exited {
-            stream_exited = false;
-            watcher = bucket.watch(key).await?;
-        }
-        tokio::select! {
-            _ = ticker.tick() => {
-                if check_exist_lock(bucket, key, orig_key).await? {
-                    return Ok(());
-                }
-            }
-            res = watcher.next() => {
-                match res {
-                    Some(r) => {
-                        match r {
-                            Ok(entry) => {
-                                 // If it was a delete, return now
-                                if matches!(entry.operation, jetstream::kv::Operation::Delete | jetstream::kv::Operation::Purge) {
-                                     return Ok(());
-                                }
-                                log::debug!("nats event was not delete, continuing to wait the key: {orig_key}");
-                             }
-                            Err(e) => {
-                                log::error!("nats got error from key watcher, will wait for next event, key: {orig_key}, error: {e}");
-                             }
-                        }
-                    }
-                    None => {
-                        stream_exited = true;
-                     }
-                }
-            }
-        }
+/// The queue of this process's tasks for one key, so only one of them asks NATS at a time.
+fn local_queue(key: &str) -> Arc<Mutex<()>> {
+    let mut queues = LOCAL_LOCKER.lock();
+    // Only the map refers to a queue that nobody holds or waits in.
+    queues.retain(|_, queue| Arc::strong_count(queue) > 1);
+    queues.entry(key.to_string()).or_default().clone()
+}
+
+async fn locker_bucket() -> Result<jetstream::kv::Store> {
+    if let Some(bucket) = LOCKER_BUCKET.read().clone() {
+        return Ok(bucket);
+    }
+    let bucket = kv_store("/locker").await?;
+    *LOCKER_BUCKET.write() = Some(bucket.clone());
+    Ok(bucket)
+}
+
+/// A lock value that ends one lease from now, and when that is.
+fn new_lock_value(lock_id: &str) -> (Bytes, i64) {
+    let expires = now_micros() + second_micros(LOCK_LEASE_SECS);
+    let value = format!("{lock_id}:{}:{expires}", cluster::LOCAL_NODE.uuid);
+    (value.into(), expires)
+}
+
+fn lock_expiry(value: &[u8]) -> Option<i64> {
+    let expires = value.rsplit(|b| *b == b':').next()?;
+    std::str::from_utf8(expires).ok()?.parse().ok()
+}
+
+/// Whether somebody holds the key; a marker, an expired or an unreadable value is free to take.
+fn is_live(operation: jetstream::kv::Operation, value: &[u8], now: i64) -> bool {
+    operation == jetstream::kv::Operation::Put
+        && lock_expiry(value).is_some_and(|expires| expires >= now)
+}
+
+/// The lease in `value` when `lock_id`'s holder wrote it; the empty value of a marker has none.
+fn own_lease(lock_id: &str, value: &[u8], revision: u64) -> Option<Lease> {
+    let owner = value.split(|b| *b == b':').next()?;
+    let expires = lock_expiry(value)?;
+    (owner == lock_id.as_bytes()).then_some(Lease { revision, expires })
+}
+
+/// A purge is announced before it is replicated, so a read can still show the lock it removed.
+fn pause_after(held: Option<u64>, purged: u64, since_purge: Duration) -> Duration {
+    let stale = held.is_some_and(|revision| revision <= purged);
+    if stale && since_purge < LOCK_RETRY_INTERVAL {
+        LOCK_REREAD_INTERVAL
+    } else {
+        LOCK_RETRY_INTERVAL
     }
 }
 
-async fn check_exist_lock(
-    bucket: &jetstream::kv::Store,
-    key: &str,
-    orig_key: &str,
-) -> Result<bool> {
-    Ok(match bucket.entry(key).await {
-        Ok(Some(entry)) if entry.operation == jetstream::kv::Operation::Put => {
-            log::debug!("nats another process is locking the key: {orig_key}");
-            let ret = String::from_utf8_lossy(&entry.value).to_string();
-            let ret_parts = ret.split(':').collect::<Vec<_>>();
-            let expiration = ret_parts.last().unwrap();
-            let expiration = expiration.parse::<i64>().unwrap();
-            if expiration < now_micros() {
-                match bucket
-                    .purge_expect_revision(key, Some(entry.revision))
-                    .await
-                {
-                    Ok(()) => true,
-                    // The key changed since the read, so it may hold the next holder's lock.
-                    Err(err) if is_revision_conflict(&err) => false,
-                    Err(err) => {
-                        log::error!("nats purge lock for key: {orig_key}, error: {err}");
-                        return Err(Error::Message("nats purge lock error".to_string()));
-                    }
-                }
-            } else {
-                false
-            }
-        }
-        Ok(_) => true,
-        Err(e) => {
-            log::error!("nats got error for key: {orig_key}, error: {e}");
-            false
-        }
-    })
-}
-
-async fn keep_alive_lock(
-    rx: &mut mpsc::Receiver<()>,
-    held: HeldLock<'_>,
-    mut revision: u64,
-    state: &AtomicU8,
-    lost: &watch::Sender<bool>,
-) -> Result<()> {
-    let interval = std::cmp::max(1, LOCKER_WATCHER_UPDATE_TTL as u64 / 3);
-    let expires_after = Duration::from_secs(LOCKER_WATCHER_UPDATE_TTL as u64);
-    let mut ticker = tokio::time::interval(tokio::time::Duration::from_secs(interval));
-    ticker.tick().await; // first tick will be immediate
-    let mut renewed_at = Instant::now();
-    loop {
-        tokio::select! {
-            // prefer the stop signal so we never issue an update once unlock began
-            biased;
-            _ = rx.recv() => {
-                break;
-            }
-            _ = ticker.tick() => {}
-        }
-        // the lock has been released, stop keeping it alive
-        if state.load(Ordering::SeqCst) != LOCKER_STATE_LOCKING {
-            break;
-        }
-        let renewal = match renew_lock(&held, revision).await {
-            Renewal::Retry if renewed_at.elapsed() >= expires_after => Renewal::Lost,
-            renewal => renewal,
-        };
-        match renewal {
-            Renewal::Renewed(next) => {
-                revision = next;
-                renewed_at = Instant::now();
-                log::debug!("nats keep alive for key: {} updated", held.orig_key);
-            }
-            Renewal::Retry => {}
-            Renewal::Lost => {
-                log::error!(
-                    "nats keep alive for key: {} lost the lock (taken over or expired); \
-                     no longer renewing it",
-                    held.orig_key
-                );
-                mark_lost(state, lost);
-                break;
-            }
+/// The revision that the key's next purge removes. Never returns once the subscription ended.
+async fn next_purge(writes: &mut async_nats::Subscriber) -> u64 {
+    while let Some(message) = writes.next().await {
+        if let Some(revision) = message.headers.as_ref().and_then(purged_revision) {
+            return revision;
         }
     }
-
-    log::debug!("nats keep alive for key: {} exit", held.orig_key);
-
-    Ok(())
+    std::future::pending().await
 }
 
-/// Record a lost lock, unless `unlock` already released it.
-fn mark_lost(state: &AtomicU8, lost: &watch::Sender<bool>) {
-    if state
-        .compare_exchange(
-            LOCKER_STATE_LOCKING,
-            LOCKER_STATE_LOST,
-            Ordering::SeqCst,
-            Ordering::SeqCst,
-        )
-        .is_ok()
-    {
-        lost.send_replace(true);
-    }
-}
-
-/// Extend the lock only at the revision we last wrote, never overwriting another holder's lock.
-async fn renew_lock(held: &HeldLock<'_>, revision: u64) -> Renewal {
-    let value = Bytes::from(format!(
-        "{}:{}:{}",
-        held.lock_id,
-        cluster::LOCAL_NODE.uuid,
-        now_micros() + second_micros(LOCKER_WATCHER_UPDATE_TTL),
-    ));
-    let err = match held.bucket.update(held.key, value, revision).await {
-        Ok(next) => return Renewal::Renewed(next),
-        Err(e) => e,
-    };
-    if err.kind() != jetstream::kv::UpdateErrorKind::WrongLastRevision {
-        log::error!("nats keep alive for key: {}, error: {err}", held.orig_key);
-        return Renewal::Retry;
-    }
-    // A timed-out update may still have landed; the key is ours if it carries our lock id.
-    match held.bucket.entry(held.key).await {
-        Ok(entry) => revision_if_held(
-            entry
-                .as_ref()
-                .map(|e| (&e.value[..], e.revision, e.operation)),
-            held.lock_id,
-        )
-        .map_or(Renewal::Lost, Renewal::Renewed),
-        Err(e) => {
-            log::error!("nats keep alive for key: {}, error: {e}", held.orig_key);
-            Renewal::Retry
-        }
-    }
-}
-
-/// Revision and value of `lock_id`'s lock, from the stream leader: other replicas can lag behind.
-async fn held_on_leader(
-    bucket: &jetstream::kv::Store,
-    key: &str,
-    lock_id: &str,
-) -> Result<Option<(u64, Bytes)>> {
-    let subject = format!("{}{key}", bucket.prefix);
-    let message = match bucket
-        .stream
-        .get_last_raw_message_by_subject(&subject)
-        .await
-    {
-        Ok(message) => message,
-        Err(e) if e.kind() == jetstream::stream::LastRawMessageErrorKind::NoMessageFound => {
-            return Ok(None);
-        }
-        Err(e) => return Err(Error::Message(e.to_string())),
-    };
-    // A delete or purge marker has an empty value, which no lock id matches.
-    let entry = (
-        &message.payload[..],
-        message.sequence,
-        jetstream::kv::Operation::Put,
-    );
-    Ok(revision_if_held(Some(entry), lock_id).map(|revision| (revision, message.payload)))
+/// `None` for any other write than a purge, 0 for a purge that does not name a revision.
+fn purged_revision(headers: &async_nats::HeaderMap) -> Option<u64> {
+    let operation = headers.get("KV-Operation")?;
+    let revision = headers
+        .get(async_nats::header::NATS_EXPECTED_LAST_SUBJECT_SEQUENCE)
+        .and_then(|revision| revision.as_str().parse().ok());
+    (operation.as_str() == "PURGE").then(|| revision.unwrap_or(0))
 }
 
 /// NATS answers 10164, not 10071, while the other write is still being replicated, and async-nats
@@ -1308,16 +1187,6 @@ fn is_revision_conflict(err: &jetstream::kv::UpdateError) -> bool {
         || std::iter::successors(std::error::Error::source(err), |e| e.source())
             .filter_map(|e| e.downcast_ref::<jetstream::Error>())
             .any(|e| e.error_code() == jetstream::ErrorCode::STREAM_WRONG_LAST_SEQUENCE_CONSTANT)
-}
-
-/// The entry's revision when it is a live value written by `lock_id`'s holder.
-fn revision_if_held(
-    entry: Option<(&[u8], u64, jetstream::kv::Operation)>,
-    lock_id: &str,
-) -> Option<u64> {
-    let (value, revision, operation) = entry?;
-    let owner = value.split(|b| *b == b':').next()?;
-    (operation == jetstream::kv::Operation::Put && owner == lock_id.as_bytes()).then_some(revision)
 }
 
 #[inline]
@@ -1377,7 +1246,7 @@ fn use_kv_watcher(key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::table::service_name_aliases::{list, put_learned_batch, upsert, upsert_learned};
+    use crate::dist_lock::LockExt;
 
     /// The shared client dies with the runtime that opened it, so no test may open it on its own.
     static CLIENT_RUNTIME: Lazy<tokio::runtime::Runtime> =
@@ -1398,6 +1267,9 @@ mod tests {
             .await
             .unwrap()
             .expect("connect to O2_TEST_NATS_URL");
+        // A new bucket on a cluster refuses requests until its replicas are up, and `lock` retries.
+        let mut ready = Locker::new(&format!("/ready/{}", ider::generate()));
+        ready.lock(20).await.unwrap();
         true
     }
 
@@ -1510,145 +1382,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn takeover_with_suspended_renewal_rejects_stale_writer() {
-        if !live_nats().await {
-            return;
-        }
-        let key = format!("/service_signals/takeover_{}", ider::generate());
-        let mut a = Locker::new(&key);
-        a.lock(1).await.unwrap();
-        let old_generation = a.owned_revision().await.unwrap();
-        let stale = config::meta::service_identity::AliasRow {
-            alias_key: "same-window".into(),
-            org_id: "fence".into(),
-            canonical: "z-old".into(),
-            origin: "learned".into(),
-            status: "active".into(),
-            updated_at: 300,
-            writer_cluster: "same-region".into(),
-            fencing_token: old_generation as i64,
-            ..Default::default()
-        };
-        let rename = config::meta::service_identity::AliasRow {
-            alias_key: "absent-rename".into(),
-            kind: "rename".into(),
-            alias: "old".into(),
-            canonical: "z".into(),
-            ..stale.clone()
-        };
-        assert_eq!(a.owned_revision().await.unwrap(), old_generation);
-        let handle = a.keep_alive.lock().await.take().unwrap();
-        handle.abort();
-        let _ = handle.await;
-        let cfg = get_config();
-        let (bucket, new_key) = get_bucket_by_key(&cfg.nats.prefix, &a.key).await.unwrap();
-        let encoded = key_encode(new_key);
-        // Expiring the stored deadline avoids a wall-clock wait while renewal stays suspended.
-        bucket
-            .update(
-                &encoded,
-                Bytes::from(format!("{}:{}:0", a.lock_id, cluster::LOCAL_NODE.uuid)),
-                old_generation,
-            )
-            .await
-            .unwrap();
-        assert!(a.owned_revision().await.is_err());
-        let mut b = Locker::new(&key);
-        b.lock(1).await.unwrap();
-        let generation = b.owned_revision().await.unwrap();
-        assert!(generation > old_generation);
-        for conn in
-            crate::table::service_versions::sqlite_and_postgres_for_tests("alias_fence_takeover")
-                .await
-        {
-            crate::table::service_versions::create_tables_for_tests(&conn)
-                .await
-                .unwrap();
-            let fresh = config::meta::service_identity::AliasRow {
-                canonical: "a-new".into(),
-                status: "proposed".into(),
-                evidence: Some("later telemetry".into()),
-                fencing_token: generation as i64,
-                ..stale.clone()
-            };
-            put_learned_batch(
-                &conn,
-                "same-region",
-                generation as i64,
-                std::slice::from_ref(&fresh),
-            )
-            .await
-            .unwrap();
-            assert!(
-                put_learned_batch(
-                    &conn,
-                    "same-region",
-                    old_generation as i64,
-                    &[rename.clone(), stale.clone()]
-                )
-                .await
-                .is_err()
-            );
-            assert_eq!(list(&conn, "fence").await.unwrap(), vec![fresh.clone()]);
-            assert!(upsert_learned(&conn, &rename).await.unwrap());
-            crate::table::service_name_aliases::delete_by_org(&conn, "fence")
-                .await
-                .unwrap();
-            assert!(upsert_learned(&conn, &fresh).await.unwrap());
-            assert!(!upsert_learned(&conn, &stale).await.unwrap());
-            assert_eq!(list(&conn, "fence").await.unwrap(), vec![fresh.clone()]);
-            // The old unfenced conflict ranking lets the paused owner's canonical win the tie.
-            assert!(upsert(&conn, &stale).await.unwrap());
-            assert_eq!(list(&conn, "fence").await.unwrap()[0].canonical, "z-old");
-            crate::table::service_name_aliases::delete_by_org(&conn, "fence")
-                .await
-                .unwrap();
-            assert!(upsert_learned(&conn, &fresh).await.unwrap());
-            let older_same_token = config::meta::service_identity::AliasRow {
-                updated_at: 299,
-                ..fresh.clone()
-            };
-            assert!(!upsert_learned(&conn, &older_same_token).await.unwrap());
-            let newer_token_older_window = config::meta::service_identity::AliasRow {
-                fencing_token: generation as i64 + 1,
-                updated_at: 298,
-                ..fresh
-            };
-            assert!(
-                upsert_learned(&conn, &newer_token_older_window)
-                    .await
-                    .unwrap()
-            );
-        }
-
-        assert!(!*a.lost_signal().borrow());
-        let mut stale_writes = 0;
-        for _ in ["signals", "detail", "pods", "aliases", "offset"] {
-            if a.owned_revision().await.is_ok() {
-                stale_writes += 1;
-            }
-        }
-        assert_eq!(stale_writes, 0);
-        let old_watch_only_writes = usize::from(!*a.lost_signal().borrow());
-        assert_eq!(old_watch_only_writes, 1);
-        b.unlock().await.unwrap();
-        a.unlock().await.unwrap();
-        println!(
-            "suspended renewal takeover executed; watch-only negative control admitted stale writes"
-        );
-    }
-
-    #[tokio::test]
     async fn native_lock_taken_after_a_wait_is_not_short_lived() {
         if !live_nats().await {
             return;
         }
         let mut waiter = Locker::new(&format!("/late_expiry/{}", ider::generate()));
-        let cfg = get_config();
-        let (bucket, new_key) = get_bucket_by_key(&cfg.nats.prefix, &waiter.key)
-            .await
-            .unwrap();
-        let encoded = key_encode(new_key);
+        let (bucket, encoded) = stored_at(&waiter).await;
         let holder_expires = now_micros() + second_micros(3);
         let holder = Bytes::from(format!("another-holder:node:{holder_expires}"));
         bucket.create(&encoded, holder).await.unwrap();
@@ -1665,7 +1404,7 @@ mod tests {
         let left = expires - now_micros();
         waiter.unlock().await.unwrap();
         assert!(
-            left > second_micros(LOCKER_WATCHER_UPDATE_TTL - 1),
+            left > second_micros(LOCK_LEASE_SECS - 1),
             "the lock was created with only {left} us left"
         );
     }
@@ -1675,28 +1414,350 @@ mod tests {
         if !live_nats().await {
             return;
         }
-        let cfg = get_config();
-        let mut doubled = 0;
+        let mut wrong = 0;
         for _ in 0..100 {
-            let key = format!("/locker/one_winner/{}", ider::generate());
-            let (bucket, new_key) = get_bucket_by_key(&cfg.nats.prefix, &key).await.unwrap();
-            let encoded = key_encode(new_key);
+            let key = format!("/one_winner/{}", ider::generate());
+            let (bucket, encoded) = stored_at(&Locker::new(&key)).await;
             bucket.create(&encoded, "dead:node:0".into()).await.unwrap();
             let waiters = (0..6u64).map(|i| {
-                let (bucket, encoded, key) = (bucket.clone(), encoded.clone(), key.clone());
+                let mut waiter = Locker::new(&key);
                 tokio::spawn(async move {
                     tokio::time::sleep(Duration::from_micros(i * 2500)).await;
-                    check_exist_lock(&bucket, &encoded, &key).await.unwrap();
-                    let live = now_micros() + second_micros(LOCKER_WATCHER_UPDATE_TTL);
-                    let value = Bytes::from(format!("waiter-{i}:node:{live}"));
-                    bucket.create(&encoded, value).await.is_ok()
+                    let attempt = waiter.attempt().await.unwrap();
+                    (attempt == Attempt::Acquired).then_some(waiter)
                 })
             });
             let won = futures::future::join_all(waiters).await;
-            let winners = won.into_iter().filter(|w| *w.as_ref().unwrap()).count();
-            doubled += usize::from(winners > 1);
+            let winners = won.iter().filter(|w| w.as_ref().unwrap().is_some()).count();
+            wrong += usize::from(winners != 1);
         }
-        assert_eq!(doubled, 0, "an expired lock went to more than one waiter");
+        assert_eq!(wrong, 0, "an expired lock did not go to exactly one waiter");
+    }
+
+    /// The bucket and the encoded key a lock is stored under.
+    async fn stored_at(lock: &Locker) -> (jetstream::kv::Store, String) {
+        let prefix = get_config().nats.prefix.clone();
+        let (bucket, key) = get_bucket_by_key(&prefix, &lock.key).await.unwrap();
+        (bucket, key_encode(key))
+    }
+
+    /// A lock that is held for a minute, with the sender its keep-alive would have.
+    fn leased(key: &str) -> (Locker, watch::Sender<Lease>) {
+        let (revision, expires) = (7, now_micros() + second_micros(60));
+        let (sender, lease) = watch::channel(Lease { revision, expires });
+        let mut locker = Locker::new(key);
+        locker.lease = Some(lease);
+        (locker, sender)
+    }
+
+    async fn count_messages(messages: &mut async_nats::Subscriber) -> usize {
+        let quiet = Duration::from_millis(300);
+        let mut count = 0;
+        while let Ok(Some(_)) = tokio::time::timeout(quiet, messages.next()).await {
+            count += 1;
+        }
+        count
+    }
+
+    #[tokio::test]
+    async fn native_lock_and_unlock_are_one_read_and_two_writes() {
+        if !live_nats().await {
+            return;
+        }
+        let key = format!("/round_trips/{}", ider::generate());
+        let mut lock = Locker::new(&key);
+        lock.lock(5).await.unwrap();
+        lock.unlock().await.unwrap();
+
+        let (bucket, encoded) = stored_at(&lock).await;
+        let subject = format!("{}{encoded}", bucket.prefix);
+        let client = get_nats_client().await;
+        let reads = format!("$JS.API.DIRECT.GET.{}.{subject}", bucket.stream_name);
+        let mut reads = client.subscribe(reads).await.unwrap();
+        let mut writes = client.subscribe(subject).await.unwrap();
+        client.flush().await.unwrap();
+        let mut lock = Locker::new(&key);
+        lock.lock(5).await.unwrap();
+        lock.unlock().await.unwrap();
+        let sent = (
+            count_messages(&mut reads).await,
+            count_messages(&mut writes).await,
+        );
+        assert_eq!(sent, (1, 2));
+    }
+
+    #[tokio::test]
+    async fn native_every_handoff_is_quick_and_leaves_no_consumer() {
+        if !live_nats().await {
+            return;
+        }
+        // One handoff after the other: many at once hide how often a read is stale.
+        let lanes = (0..4).map(|_| async {
+            let key = format!("/handoff/{}", ider::generate());
+            let mut slowest = Duration::ZERO;
+            for _ in 0..10 {
+                let (mut holder, mut waiter) = (Locker::new(&key), Locker::new(&key));
+                holder.lock(5).await.unwrap();
+                let release = async {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    let released = Instant::now();
+                    holder.unlock().await.unwrap();
+                    released
+                };
+                let (taken, released) = tokio::join!(waiter.lock(20), release);
+                taken.unwrap();
+                slowest = slowest.max(released.elapsed());
+                waiter.unlock().await.unwrap();
+            }
+            slowest
+        });
+        let slowest = futures::future::join_all(lanes).await.into_iter().max();
+        assert!(slowest.unwrap() < Duration::from_millis(500), "{slowest:?}");
+
+        let (bucket, _) = stored_at(&Locker::new("/any")).await;
+        let state = bucket.stream.get_info().await.unwrap().state;
+        assert_eq!(state.consumer_count, 0);
+    }
+
+    #[tokio::test]
+    async fn native_a_dropped_lock_is_released() {
+        if !live_nats().await {
+            return;
+        }
+        let key = format!("/dropped/{}", ider::generate());
+        let mut dropped = Locker::new(&key);
+        dropped.lock(5).await.unwrap();
+        let lost = dropped.lost_signal();
+        drop(dropped);
+        let mut next = Locker::new(&key);
+        next.lock(3).await.unwrap();
+        assert!(!*lost.borrow());
+
+        // Nobody waits for this `unlock`, which must release the key all the same.
+        let _ = tokio::time::timeout(Duration::ZERO, next.unlock()).await;
+        let mut last = Locker::new(&key);
+        last.lock(3).await.unwrap();
+        last.unlock().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn native_a_held_lock_outlives_its_first_lease_and_refuses_others() {
+        if !live_nats().await {
+            return;
+        }
+        let key = format!("/held/{}", ider::generate());
+        let (mut holder, mut other) = (Locker::new(&key), Locker::new(&key));
+        assert!(holder.try_lock().await.unwrap());
+        let first = holder.owned_revision().unwrap();
+        tokio::time::sleep(Duration::from_secs(LOCK_LEASE_SECS as u64 + 1)).await;
+        assert!(holder.owned_revision().unwrap() > first);
+        assert!(!other.try_lock().await.unwrap());
+        let err = other.lock(1).await.unwrap_err().to_string();
+        let expected = format!("nats lock for key: /locker{key}, acquire timeout in 1s");
+        assert!(err.contains(&expected), "{err}");
+        holder.unlock().await.unwrap();
+        assert!(holder.owned_revision().is_err());
+        assert!(!*holder.lost_signal().borrow());
+    }
+
+    #[tokio::test]
+    async fn native_a_conflicting_renewal_keeps_only_our_own_lock() {
+        if !live_nats().await {
+            return;
+        }
+        for (ours, kept) in [(true, true), (false, false)] {
+            let mut holder = Locker::new(&format!("/conflict/{}", ider::generate()));
+            holder.lock(5).await.unwrap();
+            let revision = holder.owned_revision().unwrap();
+            let (bucket, encoded) = stored_at(&holder).await;
+            // Ours stands for a renewal that landed although its answer never came back.
+            let writer = if ours { &holder.lock_id } else { "another" };
+            let (value, _) = new_lock_value(writer);
+            let next = bucket.update(&encoded, value, revision).await.unwrap();
+            tokio::time::sleep(LOCK_RENEW_INTERVAL + Duration::from_millis(500)).await;
+            assert_eq!(holder.owned_revision().ok(), kept.then_some(next));
+            assert_eq!(*holder.lost_signal().borrow(), !kept);
+            holder.unlock().await.unwrap();
+            let mut next = Locker::new(&holder.key["/locker".len()..]);
+            assert_eq!(next.lock(1).await.is_ok(), kept);
+        }
+    }
+
+    /// A bucket whose writes reach the server but are never answered.
+    async fn silent_bucket(lock: &Locker) -> (jetstream::kv::Store, async_nats::Subscriber) {
+        let (mut bucket, _) = stored_at(lock).await;
+        bucket.prefix = format!("o2_test_silent.{}.", ider::generate());
+        let client = get_nats_client().await;
+        let subject = format!("{}>", bucket.prefix);
+        (bucket, client.subscribe(subject).await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn native_a_lock_is_lost_at_its_expiry_when_nats_is_silent() {
+        if !live_nats().await {
+            return;
+        }
+        let mut holder = Locker::new("/silent/lost");
+        let (bucket, _silent) = silent_bucket(&holder).await;
+        let expires = now_micros() + second_micros(4);
+        holder.keep_alive(
+            bucket,
+            Lease {
+                revision: 1,
+                expires,
+            },
+        );
+        let mut lost = holder.lost_signal();
+        let signal = lost.wait_for(|lost| *lost);
+        let signal = tokio::time::timeout(Duration::from_secs(8), signal).await;
+        signal.expect("never lost").unwrap();
+        let late = now_micros() - expires;
+        assert!((0..300_000).contains(&late), "{late} us after the expiry");
+        assert!(holder.owned_revision().is_err());
+    }
+
+    #[tokio::test]
+    async fn native_unlock_is_ok_when_nats_is_silent() {
+        if !live_nats().await {
+            return;
+        }
+        let mut holder = Locker::new("/silent/unlock");
+        let (bucket, _silent) = silent_bucket(&holder).await;
+        let (_, expires) = new_lock_value(&holder.lock_id);
+        holder.keep_alive(
+            bucket,
+            Lease {
+                revision: 1,
+                expires,
+            },
+        );
+        assert!(holder.unlock().await.is_ok());
+        assert!(!*holder.lost_signal().borrow());
+    }
+
+    #[tokio::test]
+    async fn native_unlock_during_a_renewal_leaves_the_key_free() {
+        if !live_nats().await {
+            return;
+        }
+        let holders = (0..40u64).map(|i| async move {
+            let mut holder = Locker::new(&format!("/renewing/{}", ider::generate()));
+            holder.lock(5).await.unwrap();
+            let taken = Instant::now();
+            let offset = Duration::from_micros(i * 100);
+            tokio::time::sleep_until(taken + LOCK_RENEW_INTERVAL + offset).await;
+            holder.unlock().await.unwrap();
+            let (bucket, encoded) = stored_at(&holder).await;
+            let subject = format!("{}{encoded}", bucket.prefix);
+            let last = bucket.stream.get_last_raw_message_by_subject(&subject);
+            last.await.unwrap().payload.is_empty()
+        });
+        let freed = futures::future::join_all(holders).await;
+        assert!(freed.iter().all(|freed| *freed), "{freed:?}");
+    }
+
+    #[tokio::test]
+    async fn native_a_failing_nats_request_is_retried_until_the_deadline() {
+        if !live_nats().await {
+            return;
+        }
+        let mut lock = Locker::new("/failing");
+        // The client refuses this key, which stands for any request that fails right away.
+        lock.bucket_key = "not*valid".to_string();
+        assert!(lock.try_lock().await.is_err());
+        let start = Instant::now();
+        let err = lock.lock(2).await.unwrap_err().to_string();
+        assert!(start.elapsed() >= Duration::from_secs(2));
+        assert!(
+            err.contains("nats lock for key: /locker/failing, error: "),
+            "{err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn native_run_ends_when_another_node_has_the_key() {
+        if !live_nats().await {
+            return;
+        }
+        for stolen in [false, true] {
+            let key = format!("/run/{}", ider::generate());
+            let mut holder = Locker::new(&key);
+            holder.lock(5).await.unwrap();
+            let revision = holder.owned_revision().unwrap();
+            let (bucket, encoded) = stored_at(&holder).await;
+            let lock = Some(dist_lock::Locker::from(holder));
+            let work = async {
+                if stolen {
+                    let (value, _) = new_lock_value("another");
+                    bucket.update(&encoded, value, revision).await.unwrap();
+                    tokio::time::sleep(LOCK_RENEW_INTERVAL * 2).await;
+                }
+                Ok(())
+            };
+            let result: Result<()> = lock.run(work).await;
+            assert_eq!(matches!(result, Err(Error::LockLost(_))), stolen);
+            assert_eq!(result.is_ok(), !stolen);
+            // The key of a finished run is free at once, and the other node's lock is left alone.
+            assert_eq!(Locker::new(&key).lock(1).await.is_ok(), !stolen);
+        }
+    }
+
+    #[tokio::test]
+    async fn native_a_first_attempt_that_fails_late_is_the_only_one() {
+        if !live_nats().await {
+            return;
+        }
+        let key = format!("/late/{}", ider::generate());
+        let mut holder = Locker::new(&key);
+        holder.lock(5).await.unwrap();
+        let (bucket, encoded) = stored_at(&holder).await;
+        let subject = format!("{}{encoded}", bucket.prefix);
+        let client = get_nats_client().await;
+        let reads = format!("$JS.API.DIRECT.GET.{}.{subject}", bucket.stream_name);
+        let mut reads = client.subscribe(reads).await.unwrap();
+        client.flush().await.unwrap();
+
+        let mut late = Locker::new(&key);
+        let mut late_lock = std::pin::pin!(late.lock(1));
+        tokio::select! {
+            biased;
+            _ = reads.next() => {}
+            _ = &mut late_lock => panic!("the key is held"),
+        }
+        // Not polled meanwhile, the attempt sees the answer to its read only after the deadline.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        holder.unlock().await.unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let result = late_lock.await.map_err(|e| e.to_string());
+        let reads = count_messages(&mut reads).await;
+        assert!(
+            result
+                .as_ref()
+                .is_err_and(|e| e.contains("acquire timeout in 1s")),
+            "{result:?}"
+        );
+        assert_eq!(reads, 0, "a second attempt started");
+        holder.lock(1).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn native_a_wait_that_reaches_the_deadline_ends_without_another_attempt() {
+        if !live_nats().await {
+            return;
+        }
+        let mut waiter = Locker::new(&format!("/deadline/{}", ider::generate()));
+        let (bucket, encoded) = stored_at(&waiter).await;
+        // Free at the deadline, but not yet at the attempts before it.
+        let expires = now_micros() + 500_000;
+        let held = format!("another-holder:node:{expires}");
+        bucket.create(&encoded, held.into()).await.unwrap();
+        let err = waiter.lock(1).await.map_err(|e| e.to_string());
+        assert!(
+            err.as_ref()
+                .is_err_and(|e| e.contains("acquire timeout in 1s")),
+            "{err:?}"
+        );
+        assert!(waiter.try_lock().await.unwrap());
     }
 
     #[tokio::test]
@@ -1920,22 +1981,203 @@ mod tests {
     fn test_locker_new() {
         let locker = Locker::new("/test/key");
         assert_eq!(locker.key, "/locker/test/key");
+        assert_eq!(locker.bucket_key, key_encode("/test/key"));
         assert!(!locker.lock_id.is_empty());
-        assert_eq!(locker.state.load(Ordering::SeqCst), 0);
-        assert!(locker.tx.is_none());
+        assert!(locker.lease.is_none());
     }
 
     #[test]
-    fn test_locker_new_without_leading_slash() {
+    fn test_locker_new_adds_the_missing_slash() {
         let locker = Locker::new("test/key");
-        assert_eq!(locker.key, "/lockertest/key");
+        assert_eq!(locker.key, "/locker/test/key");
+        assert_eq!(locker.bucket_key, Locker::new("/test/key").bucket_key);
     }
 
     #[test]
-    fn test_locker_state_init() {
-        let locker = Locker::new("/test");
-        // Initial state should be 0 (init)
-        assert_eq!(locker.state.load(Ordering::SeqCst), 0);
+    fn test_a_lock_is_live_until_it_is_removed_or_expires() {
+        use jetstream::kv::Operation;
+        for (operation, value, live) in [
+            (Operation::Put, "id:node:1001", true),
+            (Operation::Put, "id:node:1000", true),
+            (Operation::Put, "id:node:999", false),
+            (Operation::Put, "id:node:", false),
+            (Operation::Put, "garbage", false),
+            (Operation::Put, "", false),
+            (Operation::Purge, "id:node:1001", false),
+            (Operation::Delete, "id:node:1001", false),
+        ] {
+            let found = is_live(operation, value.as_bytes(), 1000);
+            assert_eq!(found, live, "{operation:?} {value}");
+        }
+    }
+
+    #[test]
+    fn test_a_lease_is_ours_only_under_our_lock_id() {
+        let ours = Lease {
+            revision: 7,
+            expires: 123,
+        };
+        for (value, lease) in [
+            ("lock-a:node-1:123", Some(ours)),
+            ("lock-b:node-2:123", None),
+            ("lock-ab:node-2:123", None),
+            ("lock-a:node-1:garbage", None),
+            ("", None),
+        ] {
+            assert_eq!(own_lease("lock-a", value.as_bytes(), 7), lease, "{value}");
+        }
+    }
+
+    #[test]
+    fn test_only_a_purge_message_names_a_removed_revision() {
+        let sequence = async_nats::header::NATS_EXPECTED_LAST_SUBJECT_SEQUENCE.as_ref();
+        for (headers, revision) in [
+            (vec![(sequence, "7")], None),
+            (vec![("KV-Operation", "DEL"), (sequence, "7")], None),
+            (vec![("KV-Operation", "PURGE"), (sequence, "7")], Some(7)),
+            (vec![("KV-Operation", "PURGE")], Some(0)),
+        ] {
+            let mut map = async_nats::HeaderMap::new();
+            headers
+                .iter()
+                .for_each(|(name, value)| map.insert(*name, *value));
+            assert_eq!(purged_revision(&map), revision, "{headers:?}");
+        }
+    }
+
+    #[test]
+    fn test_only_a_stale_read_after_a_purge_is_repeated_soon() {
+        let soon = Duration::from_millis(20);
+        for (held, purged, since_purge, pause) in [
+            (Some(7), 7, soon, LOCK_REREAD_INTERVAL),
+            (Some(6), 7, soon, LOCK_REREAD_INTERVAL),
+            (Some(8), 7, soon, LOCK_RETRY_INTERVAL),
+            (Some(7), 7, LOCK_RETRY_INTERVAL, LOCK_RETRY_INTERVAL),
+            (Some(7), 0, soon, LOCK_RETRY_INTERVAL),
+            (None, 7, soon, LOCK_RETRY_INTERVAL),
+        ] {
+            let found = pause_after(held, purged, since_purge);
+            assert_eq!(found, pause, "{held:?} {purged} {since_purge:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_owned_revision_ends_with_the_lease() {
+        let later = now_micros() + second_micros(60);
+        for (expires, released, lost, owned) in [
+            (Some(later), false, false, true),
+            (Some(later), true, false, false),
+            (Some(later), false, true, false),
+            (Some(now_micros() - 1), false, false, false),
+            (None, false, false, false),
+        ] {
+            let mut lock = Locker::new("/owned");
+            let revision = 7;
+            lock.lease = expires.map(|expires| watch::channel(Lease { revision, expires }).1);
+            lock.released.send_replace(released);
+            lock.lost.send_replace(lost);
+            let found = lock.owned_revision();
+            let case = format!("{expires:?} {released} {lost}");
+            assert_eq!(matches!(found, Err(Error::LockLost(_))), !owned, "{case}");
+            assert_eq!(found.ok(), owned.then_some(7), "{case}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_turn_that_comes_after_the_deadline_starts_no_attempt() {
+        let mut lock = Locker::new("/late-turn");
+        let turn = local_queue(&lock.bucket_key).lock_owned().await;
+        let mut waiter = std::pin::pin!(lock.lock(1));
+        tokio::select! {
+            biased;
+            _ = &mut waiter => panic!("the turn is taken"),
+            _ = std::future::ready(()) => {}
+        }
+        drop(turn);
+        tokio::time::advance(Duration::from_millis(1100)).await;
+        // An attempt would panic here, as the unit tests have no NATS.
+        let error = waiter.await.unwrap_err().to_string();
+        assert!(error.contains("acquire timeout in 1s"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn test_run_gives_the_result_of_the_work_and_releases_the_lock() {
+        for expected in [Ok(7), Err("the job failed")] {
+            let (locker, _) = leased("/run/done");
+            let (lost, released) = (locker.lost_signal(), locker.released.subscribe());
+            let lock = Some(dist_lock::Locker::from(locker));
+            let work = async {
+                tokio::task::yield_now().await;
+                assert_eq!(lock.as_ref().unwrap().key(), "/locker/run/done");
+                assert!(!*released.borrow());
+                expected.map_err(|e| anyhow::anyhow!(e))
+            };
+            let result = lock.run(work).await.map_err(|e| e.to_string());
+            assert_eq!(result, expected.map_err(str::to_string));
+            assert!(*released.borrow() && !*lost.borrow());
+        }
+        let local_mode: Option<dist_lock::Locker> = None;
+        let failed = local_mode.run(async { Err::<(), _>(Error::Unknown) }).await;
+        assert!(matches!(failed, Err(Error::Unknown)));
+    }
+
+    #[tokio::test]
+    async fn test_run_stops_the_work_once_the_lock_is_lost() {
+        for lost_before in [true, false] {
+            let (locker, _) = leased("/run/lost");
+            let (lost, released) = (locker.lost.clone(), locker.released.subscribe());
+            let (started, mut finished) = (AtomicU64::new(0), false);
+            let lock = Some(dist_lock::Locker::from(locker));
+            if lost_before {
+                lost.send_replace(true);
+            }
+            let work = async {
+                started.fetch_add(1, Ordering::SeqCst);
+                lost.send_replace(true);
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                finished = true;
+                anyhow::Ok(())
+            };
+            let error = lock.run(work).await.unwrap_err();
+            let key = "/locker/run/lost";
+            assert!(matches!(error.downcast_ref(), Some(Error::LockLost(k)) if k == key));
+            assert_eq!(started.load(Ordering::SeqCst), u64::from(!lost_before));
+            assert!(!finished && *released.borrow());
+        }
+    }
+
+    #[tokio::test]
+    async fn test_run_resumes_no_work_once_the_lease_is_over() {
+        let (locker, lease) = leased("/run/expired");
+        let (lost, mut resumed) = (locker.lost_signal(), false);
+        let lock = Some(dist_lock::Locker::from(locker));
+        let work = async {
+            // The release waits for this sender to go, so `run` has to drop the work first.
+            let lease = lease;
+            lease.send_modify(|lease| lease.expires = now_micros() - 1);
+            tokio::task::yield_now().await;
+            resumed = true;
+            anyhow::Ok(())
+        };
+        let run = tokio::time::timeout(Duration::from_secs(5), lock.run(work));
+        let error = run.await.expect("released").unwrap_err();
+        assert!(matches!(error.downcast_ref(), Some(Error::LockLost(_))));
+        assert!(!resumed && !*lost.borrow());
+    }
+
+    #[tokio::test]
+    async fn test_a_local_queue_lives_as_long_as_it_is_used() {
+        let exists = |key: &str| LOCAL_LOCKER.lock().contains_key(key);
+        let held = local_queue("queue-held").lock_owned().await;
+        let waiting = local_queue("queue-held");
+        assert!(waiting.clone().try_lock_owned().is_err());
+        drop(local_queue("queue-idle"));
+        drop(local_queue("queue-other"));
+        assert!(exists("queue-held"));
+        assert!(!exists("queue-idle"));
+        drop((held, waiting));
+        drop(local_queue("queue-other"));
+        assert!(!exists("queue-held"));
     }
 
     #[test]
@@ -1967,89 +2209,6 @@ mod tests {
             }
         }
         assert!(!is_revision_conflict(&UpdateErrorKind::TimedOut.into()));
-    }
-
-    #[test]
-    fn test_renewal_keeps_a_lock_still_written_by_us() {
-        let ours = format!("{}:node-1:123", "lock-a");
-        assert_eq!(
-            revision_if_held(
-                Some((ours.as_bytes(), 7, jetstream::kv::Operation::Put)),
-                "lock-a"
-            ),
-            Some(7)
-        );
-    }
-
-    #[test]
-    fn test_renewal_gives_up_a_lock_taken_by_another_holder() {
-        let theirs = "lock-b:node-2:456";
-        assert_eq!(
-            revision_if_held(
-                Some((theirs.as_bytes(), 9, jetstream::kv::Operation::Put)),
-                "lock-a"
-            ),
-            None
-        );
-        // A prefix of another id is not ours either.
-        assert_eq!(
-            revision_if_held(
-                Some((b"lock-ab:node-2:456", 9, jetstream::kv::Operation::Put)),
-                "lock-a"
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn test_renewal_gives_up_a_purged_or_missing_lock() {
-        assert_eq!(revision_if_held(None, "lock-a"), None);
-        assert_eq!(
-            revision_if_held(
-                Some((b"lock-a:node-1:1", 4, jetstream::kv::Operation::Purge)),
-                "lock-a"
-            ),
-            None
-        );
-        assert_eq!(
-            revision_if_held(
-                Some((b"lock-a:node-1:1", 4, jetstream::kv::Operation::Delete)),
-                "lock-a"
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn test_unlock_of_a_lost_lock_is_a_no_op() {
-        let locker = Locker::new("/lost");
-        locker.state.store(LOCKER_STATE_LOST, Ordering::SeqCst);
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
-        assert!(rt.block_on(locker.unlock()).is_ok());
-    }
-
-    #[test]
-    fn test_a_lost_lock_is_signalled_to_its_holder() {
-        let locker = Locker::new("/lost-signal");
-        let mut signal = locker.lost_signal();
-        assert!(!*signal.borrow_and_update());
-        locker.state.store(LOCKER_STATE_LOCKING, Ordering::SeqCst);
-        mark_lost(&locker.state, &locker.lost);
-        assert!(signal.has_changed().unwrap());
-        assert!(*signal.borrow_and_update());
-        assert_eq!(locker.state.load(Ordering::SeqCst), LOCKER_STATE_LOST);
-    }
-
-    #[test]
-    fn test_a_released_lock_is_never_reported_lost() {
-        let locker = Locker::new("/released");
-        let signal = locker.lost_signal();
-        locker.state.store(LOCKER_STATE_RELEASED, Ordering::SeqCst);
-        mark_lost(&locker.state, &locker.lost);
-        assert!(!*signal.borrow());
-        assert_eq!(locker.state.load(Ordering::SeqCst), LOCKER_STATE_RELEASED);
     }
 
     #[test]
@@ -2088,12 +2247,6 @@ mod tests {
     #[test]
     fn test_super_cluster_prefix() {
         assert_eq!(SUPER_CLUSTER_PREFIX, "super_cluster_kv_");
-    }
-
-    #[test]
-    fn test_locker_constants() {
-        assert_eq!(LOCKER_WATCHER_CHECK_TTL, 1);
-        assert_eq!(LOCKER_WATCHER_UPDATE_TTL, 10);
     }
 
     #[test]

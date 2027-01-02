@@ -17,11 +17,11 @@ use std::{collections::HashSet, future::Future, io::Error};
 
 use arrow_schema::{DataType, Field, Schema};
 use axum::{http, response::Response as HttpResponse};
-use chrono::{TimeZone, Timelike, Utc};
+use chrono::{Timelike, Utc};
 use common::meta::{
     authz::Authz,
     http::HttpResponse as MetaHttpResponse,
-    stream::{FieldUpdate, Stream, StreamCreate},
+    stream::{FieldUpdate, Stream, StreamCreate, StreamSchema},
 };
 #[cfg(feature = "enterprise")]
 use config::meta::stream::{PatternAssociation, UpdateSettingsWrapper};
@@ -43,7 +43,7 @@ use config::{
     utils::{
         flatten::format_label_name,
         json,
-        time::now_micros,
+        time::{micros_to_datetime, now_micros},
         util::{get_distinct_stream_name, get_trace_time_index_stream_name},
     },
 };
@@ -110,7 +110,9 @@ pub async fn try_get_streams(
     fetch_schema: bool,
     permitted_streams: Option<Vec<String>>,
 ) -> Result<Vec<Stream>, anyhow::Error> {
-    let indices = db::schema::list(org_id, stream_type, fetch_schema).await?;
+    let mut indices = db::schema::list(org_id, stream_type, fetch_schema).await?;
+    // before the grant filter, or a caller who may read only the plain name would still see it
+    drop_metadata_only_streams(&mut indices);
 
     let filtered_indices = match permitted_streams {
         Some(permitted) => {
@@ -159,6 +161,22 @@ pub async fn try_get_streams(
         }
     }
     Ok(indices_res)
+}
+
+/// Drops metrics streams that hold only the metadata of a family whose rows are in suffixed ones.
+pub fn drop_metadata_only_streams(streams: &mut Vec<StreamSchema>) {
+    let metrics: HashSet<String> = streams
+        .iter()
+        .filter(|s| s.stream_type == StreamType::Metrics)
+        .map(|s| s.stream_name.clone())
+        .collect();
+    streams.retain(|s| {
+        s.stream_type != StreamType::Metrics
+            || s.has_fields
+            || !promql::CLASSIC_HISTOGRAM_SUFFIXES
+                .iter()
+                .any(|suffix| metrics.contains(&format!("{}{suffix}", s.stream_name)))
+    });
 }
 
 pub fn stream_res(
@@ -266,6 +284,9 @@ pub async fn create_stream(
         ("flatten_level", stream.settings.flatten_level),
     ]) {
         return Ok(MetaHttpResponse::bad_request(message));
+    }
+    if let Err(e) = check_extended_retention(&stream.settings.extended_retention_days) {
+        return Ok(MetaHttpResponse::bad_request(e));
     }
 
     // check if the stream already exists
@@ -498,6 +519,9 @@ pub async fn update_stream_settings(
         ("flatten_level", new_settings.flatten_level),
     ]) {
         return Ok(MetaHttpResponse::bad_request(message));
+    }
+    if let Err(e) = check_extended_retention(&new_settings.extended_retention_days.add) {
+        return Ok(MetaHttpResponse::bad_request(e));
     }
     let Some(settings) = infra::schema::get_settings(org_id, stream_name, stream_type).await else {
         return Ok(MetaHttpResponse::not_found("stream not found"));
@@ -1115,8 +1139,8 @@ pub async fn delete_stream_data_by_time_range(
     // we need check the date is hour or day, user can't delete data with minute and second
     let settings = infra::schema::get_settings(org_id, stream_name, stream_type).await;
     let needs_whole_days = delete_needs_whole_days(stream_type, settings.as_deref(), &time_range);
-    let start_time = Utc.timestamp_nanos(time_range.start * 1000);
-    let end_time = Utc.timestamp_nanos(time_range.end * 1000);
+    let start_time = micros_to_datetime(time_range.start)?;
+    let end_time = micros_to_datetime(time_range.end)?;
     let (start_time, end_time) = if needs_whole_days {
         if start_time.hour() != 0 || start_time.minute() != 0 || start_time.second() != 0 {
             return Err(infra::errors::Error::Message(
@@ -1182,6 +1206,15 @@ fn negative_setting_message(values: [(&str, Option<i64>); 3]) -> Option<String> 
             .filter(|v| *v < 0)
             .map(|v| format!("{name} must not be negative, got {v}"))
     })
+}
+
+/// For the ranges a request sends only: on a save, one stored earlier would block every change.
+fn check_extended_retention(ranges: &[TimeRange]) -> Result<(), anyhow::Error> {
+    for range in ranges {
+        micros_to_datetime(range.start)?;
+        micros_to_datetime(range.end)?;
+    }
+    Ok(())
 }
 
 /// Applies the dynamic partition switch, then a level set by hand; refused while the switch is on.
@@ -1420,6 +1453,7 @@ mod tests {
 
     use arrow_schema::{DataType, Field};
     use config::meta::stream::{SecuritySourceSetting, UpdateSettingsWrapper};
+    use infra::schema::SchemaCache;
 
     use super::*;
 
@@ -2628,6 +2662,80 @@ mod tests {
                 stream_type.support_sdr(),
                 "{stream_type}: {conflict:?}"
             );
+        }
+    }
+
+    #[test]
+    fn test_drop_metadata_only_streams_drops_empty_metrics_bases_with_a_suffixed_stream() {
+        let listed = |stream_type: StreamType, name: &str, has_fields: bool| StreamSchema {
+            stream_name: name.to_string(),
+            stream_type,
+            schema: Schema::empty(),
+            has_fields,
+        };
+        let metrics = StreamType::Metrics;
+        let kept = vec![
+            listed(metrics, "latency_bucket", true),
+            listed(metrics, "latency_count", true),
+            listed(metrics, "no_buckets_count", true),
+            listed(metrics, "summary_with_quantiles", true),
+            listed(metrics, "summary_with_quantiles_sum", true),
+            listed(metrics, "metadata_before_samples", false),
+            listed(metrics, "suffix_is_a_log_stream", false),
+            listed(StreamType::Logs, "suffix_is_a_log_stream_count", true),
+            listed(StreamType::Logs, "latency", false),
+            listed(StreamType::Logs, "empty_log", false),
+            listed(StreamType::Logs, "empty_log_count", true),
+        ];
+        let mut streams = kept.clone();
+        streams.push(listed(metrics, "latency", false));
+        streams.push(listed(metrics, "no_buckets", false));
+        drop_metadata_only_streams(&mut streams);
+        let names = |streams: &[StreamSchema]| -> Vec<(StreamType, String)> {
+            let name = |s: &StreamSchema| (s.stream_type, s.stream_name.clone());
+            streams.iter().map(name).collect()
+        };
+        assert_eq!(names(&streams), names(&kept));
+    }
+
+    #[tokio::test]
+    async fn test_metadata_only_streams_stay_hidden_from_a_grant_on_the_plain_name() {
+        let org = "metadata_only_hidden_org";
+        let row = Schema::new(vec![Field::new("value", DataType::Float64, true)]);
+        for (key, schema) in [
+            ("metrics/latency", Schema::empty()),
+            ("metrics/latency_bucket", row),
+        ] {
+            let mut w = STREAM_SCHEMAS_LATEST.write().await;
+            w.insert(format!("{org}/{key}"), SchemaCache::new(schema));
+        }
+        let base_grant = Some(vec!["metrics:latency".to_string()]);
+        for fetch_schema in [false, true] {
+            for (permitted, expected) in
+                [(None, vec!["latency_bucket"]), (base_grant.clone(), vec![])]
+            {
+                let streams = try_get_streams(org, None, fetch_schema, permitted)
+                    .await
+                    .unwrap();
+                let names: Vec<&str> = streams.iter().map(|s| s.name.as_str()).collect();
+                assert_eq!(names, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn test_stream_res_serves_a_histograms_metadata_on_its_suffixed_streams() {
+        let blob =
+            r#"{"metric_type":"Histogram","metric_family_name":"latency","help":"h","unit":"ms"}"#;
+        for suffix in promql::CLASSIC_HISTOGRAM_SUFFIXES {
+            let schema = Schema::empty()
+                .with_metadata([(promql::METADATA_LABEL.to_string(), blob.to_string())]);
+            let name = format!("latency{suffix}");
+            let stream = stream_res("org1", &name, StreamType::Metrics, schema, None);
+            let meta = stream.metrics_meta.unwrap();
+            assert_eq!(meta.metric_type, promql::MetricType::Histogram);
+            assert_eq!(meta.metric_family_name, "latency");
+            assert_eq!((meta.help.as_str(), meta.unit.as_str()), ("h", "ms"));
         }
     }
 }

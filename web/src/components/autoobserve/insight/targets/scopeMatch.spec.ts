@@ -120,11 +120,27 @@ describe("checkScopeMatch: a draft must match rows of its own stream", () => {
     expect(await checkScopeMatch(ORG, { ...pay, schema: SCHEMA })).toBe("quiet");
   });
 
-  it("answers null and keeps nothing when the read fails, so nothing is ruled out on a guess", async () => {
-    api.fetch.mockImplementation((_req: unknown, handlers: any) => handlers.error());
-    expect(await checkScopeMatch(ORG, { ...BATCH, schema: SCHEMA })).toBeNull();
-    expect(knownMatch(ORG, BATCH)).toBeUndefined();
-  });
+  it.each([
+    ["the read fails", (handlers: any) => handlers.error()],
+    [
+      "the filtered read answers only part, with no row",
+      (handlers: any, sql: string) => {
+        const hits = sql.includes(" WHERE ") ? [] : ROW;
+        const results = { hits, is_partial: sql.includes(" WHERE ") };
+        handlers.data(null, { type: "search_response_hits", content: { results } });
+        handlers.complete();
+      },
+    ],
+  ])(
+    "answers null and keeps nothing when %s, so nothing is ruled out on a guess",
+    async (_case, reply) => {
+      api.fetch.mockImplementation((req: any, handlers: any) =>
+        reply(handlers, b64DecodeUnicode(req.queryReq.query.sql) ?? ""),
+      );
+      expect(await checkScopeMatch(ORG, { ...BATCH, schema: SCHEMA })).toBeNull();
+      expect(knownMatch(ORG, BATCH)).toBeUndefined();
+    },
+  );
 
   it("answers null when only the unfiltered read fails", async () => {
     api.fetch.mockImplementation((req: any, handlers: any) => {
@@ -157,7 +173,7 @@ describe("checkScopeMatch: a draft must match rows of its own stream", () => {
             { n: 5, m0: 3, m1: null },
           ]
         : sql.includes(`"part_logs"`)
-          ? [{ n: 2, m0: 2 }]
+          ? [{ n: 2, m0: 2, m1: 0 }]
           : sql.includes(`"old_logs"`)
             ? [{ n: 336, m0: 336 }]
             : sql.includes(`"cut_logs"`) || sql.includes(`"err_logs"`)
@@ -183,13 +199,14 @@ describe("checkScopeMatch: a draft must match rows of its own stream", () => {
     });
     const pay = { ...BATCH, service: "payments", stream: { type: "logs", name: "pay_api" } };
     const part = { ...BATCH, stream: { type: "logs", name: "part_logs" } };
+    const partZero = { ...part, service: "svc-part-zero" };
     const old = { ...BATCH, stream: { type: "logs", name: "old_logs" } };
     const cut = { ...BATCH, stream: { type: "logs", name: "cut_logs" } };
     const err = { ...BATCH, stream: { type: "logs", name: "err_logs" } };
     const scopes = [{ ...BATCH, service: "svc-batch-x1" }, BATCH, pay];
     // The span comes from the stream stats read with the schema: 3 hours, or a month capped at the 7-day window.
     const firstAt: Record<string, number> = { batch_x1: hoursAgo(3), old_logs: hoursAgo(720) };
-    await probeScopes(ORG, [...scopes, part, old, cut, err], async (_org, stream) => ({
+    await probeScopes(ORG, [...scopes, part, partZero, old, cut, err], async (_org, stream) => ({
       names: SCHEMA,
       types: {},
       firstAt: firstAt[stream.name] ?? hoursAgo(3),
@@ -213,6 +230,7 @@ describe("checkScopeMatch: a draft must match rows of its own stream", () => {
       ["match", undefined],
     ]);
     expect(knownRate(ORG, old)).toBeCloseTo(2, 2);
+    expect(knownMatch(ORG, partZero), "a partial zero proves nothing").toBeUndefined();
   });
 
   it("a single read that lands after the batch keeps the batch's rate", async () => {

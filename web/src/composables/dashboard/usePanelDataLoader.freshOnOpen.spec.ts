@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { defineComponent, h, provide, ref, watch } from "vue";
+import { defineComponent, h, provide, ref, watch, type Ref } from "vue";
 import { mount, type VueWrapper } from "@vue/test-utils";
 import config from "@/aws-exports";
 import { usePanelDataLoader } from "./usePanelDataLoader";
@@ -159,7 +159,7 @@ const mountPanel = ({
   visit?: DashboardFreshOnOpen | null;
   panel?: any;
   time?: any;
-  withoutCache?: boolean;
+  withoutCache?: boolean | Ref<boolean>;
   variables?: any[];
   injected?: any;
 } = {}) => {
@@ -364,6 +364,33 @@ describe("usePanelDataLoader: fresh on open", () => {
       await settle();
 
       expect(fakes.streams[0].payload.clear_cache).toBe(true);
+    });
+
+    it("skips the server cache for one complete PromQL load only", async () => {
+      const withoutCache = ref(true);
+      const visit = createVisit();
+      visit.onLoadCompleted = () => (withoutCache.value = false);
+      const panel = {
+        ...sqlPanel(),
+        queryType: "promql",
+        queries: [{ query: "up", fields: { stream_type: "metrics" }, config: {} }],
+      };
+      const { selectedTimeObj } = mountPanel({ visit, panel, withoutCache });
+      await settle();
+
+      selectedTimeObj.value = windowEndingAt(NOW, 2 * FIFTEEN_MINUTES);
+      await settle();
+      const { payload, handlers } = fakes.streams[1];
+      handlers.complete(payload, {});
+      selectedTimeObj.value = windowEndingAt(NOW, 3 * FIFTEEN_MINUTES);
+      await settle();
+
+      // The second load replaced the first before it finished, so it still skips the cache.
+      expect(fakes.streams.map((stream) => stream.payload.use_cache)).toEqual([
+        false,
+        false,
+        undefined,
+      ]);
     });
 
     it("reads the Auto Run gate when the panel loads, not live", async () => {

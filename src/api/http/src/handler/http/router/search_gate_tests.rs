@@ -282,7 +282,7 @@ const SEARCH_IMPORT: &str = r"\buse [^;]*\b(?:search|search_service|SearchServic
 
 /// Every production fn that calls a search entry point, as (file, fn), and how it is licence-gated.
 #[rustfmt::skip]
-const SEARCH_CALLERS: [(&str, &str, Caller); 80] = [
+const SEARCH_CALLERS: [(&str, &str, Caller); 81] = [
     ("api/management/src/request/alert_calibration/digests.rs", "search_at", Caller::Operational),
     ("api/management/src/request/alerts/history.rs", "get_alert_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
     ("api/management/src/request/alerts/history.rs", "get_all_anomaly_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
@@ -295,6 +295,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 80] = [
     ("api/management/src/request/gen_ai_health.rs", "run_sql", Caller::InHandler),
     ("api/management/src/request/security/audit.rs", "search_meta", Caller::Exempt("Security audit trail from the meta org audit stream; its route stays open")),
     ("api/management/src/request/security/intel.rs", "run_search", Caller::InHandler),
+    ("api/management/src/request/security/intel_inventory.rs", "run_search", Caller::InHandler),
     ("api/management/src/request/security/investigate.rs", "run_sql", Caller::InHandler),
     ("api/management/src/request/security/sigma.rs", "try_search_rows", Caller::InHandler),
     ("api/management/src/request/security/sources.rs", "search_rows", Caller::InHandler),
@@ -327,7 +328,6 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 80] = [
     ("core/src/alerts/auto_investigate_decisions.rs", "query", Caller::Exempt("the org's own auto-investigate decision log from the meta org; its route stays open")),
     ("core/src/alerts/dry_run.rs", "count_series", Caller::Helper("alert dry run; its evaluate route is in the gated group")),
     ("core/src/alerts/incident_links/reads.rs", "run_sql", Caller::Routed("traces::get_current_topology")),
-    ("core/src/alerts/incident_links/reads.rs", "run_sql_on_querier", Caller::Background("incident linker pass")),
     ("core/src/alerts/mod.rs", "evaluate_scheduled", Caller::Background("alert evaluation")),
     ("core/src/alerts/mod.rs", "run_alert_count_query", Caller::Background("alert evaluation")),
     ("core/src/alerts/notifications/chart/mod.rs", "fetch_anomaly_rows", Caller::Background("notification charts")),
@@ -342,6 +342,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 80] = [
     ("core/src/downtimes/values.rs", "run_search", Caller::Routed("downtimes::")),
     ("core/src/fleet.rs", "instant", Caller::Helper("fleet pipelines; request/fleet/mod.rs checks the licence")),
     ("core/src/fleet.rs", "search_audit", Caller::Exempt("fleet audit trail from the meta org audit stream; its route stays open")),
+    ("core/src/llm_evaluations/eval_jobs/trigger.rs", "search", Caller::Background("eval-job detection runs")),
     ("core/src/metrics/prom.rs", "get_label_values", Caller::Routed("promql::label_values")),
     ("core/src/metrics/prom.rs", "get_series", Caller::Routed("promql::label_values")),
     ("core/src/public_dashboards/mod.rs", "promql", Caller::Helper("public dashboard builds; request/public_dashboards/public.rs checks the licence before any read")),

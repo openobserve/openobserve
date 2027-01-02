@@ -139,7 +139,7 @@ pub async fn approx_stream_file(
         id: Utc::now().timestamp_micros(),
         records,
         original_size,
-        deleted: false,
+        ..Default::default()
     }
 }
 

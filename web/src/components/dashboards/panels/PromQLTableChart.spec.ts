@@ -215,13 +215,18 @@ describe("PromQLTableChart", () => {
   });
 
   describe("Table Rows", () => {
-    it("should extract rows from data with IDs", () => {
-      wrapper = createWrapper();
+    it("passes the rows through without adding an id, so a series label named id survives", () => {
+      wrapper = createWrapper({
+        data: {
+          ...mockTableData,
+          rows: [{ id: "/kubepods/pod11", value: 1, __legend__: "s" }, ...mockTableData.rows],
+        },
+      });
 
       const rows = wrapper.vm.tableRows;
-      expect(rows.length).toBe(5);
-      expect(rows[0].id).toBe("row_0");
-      expect(rows[1].id).toBe("row_1");
+      expect(rows.length).toBe(6);
+      expect(rows[0].id).toBe("/kubepods/pod11");
+      expect(rows[1]).not.toHaveProperty("id");
     });
 
     it("should return empty array when no rows in data", () => {
@@ -478,7 +483,7 @@ describe("PromQLTableChart", () => {
       expect(wrapper.emitted("row-click")[0][0]).toEqual(mockTableData.rows[0]);
     });
 
-    it("keys rows on the label, legend and timestamp columns, never the values or the synthetic id", () => {
+    it("keys rows on their series and timestamp, never the values or the synthetic id", () => {
       wrapper = createWrapper({
         data: {
           ...mockTableData,
@@ -491,9 +496,8 @@ describe("PromQLTableChart", () => {
         },
       });
       expect(wrapper.findComponent({ name: "TableRenderer" }).props("rowKeyFields")).toEqual([
-        "job",
+        "__series__",
         "timestamp",
-        "__legend__",
       ]);
     });
 

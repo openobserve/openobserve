@@ -296,7 +296,7 @@ const one = (org: string, id: string) => `${base(org)}/${encodeURIComponent(id)}
 const inFolder = (folder?: string) => (folder ? { params: { folder } } : {});
 
 // A cancel at a stale version is a 409 that ends nothing.
-const atVersion = (folder?: string, version?: number) =>
+const atVersion = (folder?: string, version?: number): AxiosRequestConfig =>
   version === undefined ? inFolder(folder) : { params: { ...(folder ? { folder } : {}), version } };
 
 const downtimes = {

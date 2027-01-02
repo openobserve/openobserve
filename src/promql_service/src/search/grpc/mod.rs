@@ -62,6 +62,14 @@ struct GroupPlan {
     streams: std::collections::HashSet<String>,
 }
 
+/// One evaluation range of a request, small enough to load at once.
+#[derive(Debug)]
+struct SearchGroup {
+    start: i64,
+    end: i64,
+    need_wal: bool,
+}
+
 struct StorageProvider {
     trace_id: String,
     #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
@@ -93,7 +101,7 @@ impl TableProvider for StorageProvider {
                 stream_name,
                 time_range,
                 matchers.clone(),
-                label_selector.clone(),
+                label_selector,
             )
             .await?
         } else {
@@ -107,11 +115,8 @@ impl TableProvider for StorageProvider {
             time_range,
             matchers,
             filters,
-            storage::SourcePreference {
-                // WAL rows are merged by materializing, which a streaming-only source cannot feed
-                streaming: streaming && wal_ctx.is_none(),
-                output_labels: &label_selector,
-            },
+            // WAL rows are merged by materializing, which a streaming-only source cannot feed
+            streaming && wal_ctx.is_none(),
         )
         .await?;
         Ok(scan_contexts(storage_ctx, wal_ctx, wal_warnings))
@@ -141,102 +146,10 @@ pub async fn search(
     req: &cluster_rpc::MetricsQueryRequest,
     query_tracker: &QueryTracker,
 ) -> Result<cluster_rpc::MetricsQueryResponse> {
-    let cfg = config::get_config();
     let start_ts = std::time::Instant::now();
-    let query = req.query.as_ref().unwrap();
-
-    let start = query.start;
-    let end = query.end;
-    let step = query.step;
-    let trace_id = req.job.as_ref().unwrap().trace_id.to_string();
-    let org_id = &req.org_id;
-
     let mut results = Vec::new();
-    if start == end {
-        let need_wal = instant_need_wal(&trace_id, req, false).await?;
-        results.push(search_inner(req, need_wal, query_tracker).await?);
-    } else {
-        // 1. get max records stream
-        let start_ts = std::time::Instant::now();
-        let plan = match get_max_file_list(
-            &trace_id,
-            org_id,
-            &query.query,
-            start,
-            end,
-            query.query_exemplars,
-        )
-        .await
-        {
-            Ok(v) => v,
-            Err(e) => {
-                log::error!(
-                    "[trace_id {trace_id}] promql->search->grpc: get max records stream error: {e}"
-                );
-                return Err(e);
-            }
-        };
-        log::info!(
-            "[trace_id {trace_id}] promql->search->grpc: get max records stream, took: {} ms",
-            start_ts.elapsed().as_millis()
-        );
-
-        // 2. generate search group with max records stream
-        let start_ts = std::time::Instant::now();
-        let wal_floor = request_floor(req.wal_start_time);
-        // no cut without streaming, or with an `@` pin on the WAL
-        let cut = if cfg.search.feature_metrics_streaming_agg_enabled
-            && !query.query_exemplars
-            && !req.is_super_cluster
-            && plan.window.pinned.is_none()
-        {
-            wal_cut(start, end, step, micros(plan.window.ahead), wal_head())
-        } else {
-            None
-        };
-        let memory_limit = memory_budget().quota(MemoryConsumer::DataFusionPool);
-        let group_step = grouping_step(step, query.query_exemplars);
-        let group = match generate_search_groups(
-            memory_limit,
-            plan.files,
-            start,
-            end,
-            group_step,
-            cut,
-        )
-        .await
-        {
-            Ok(v) => v,
-            Err(e) => {
-                log::error!(
-                    "[trace_id {trace_id}] promql->search->grpc: generate search group error: {e}"
-                );
-                return Err(e);
-            }
-        };
-        if group.len() > 1 {
-            log::info!(
-                "[trace_id {trace_id}] promql->search->grpc: get groups {group:?}, wal cut {cut:?}"
-            );
-        }
-        log::info!(
-            "[trace_id {trace_id}] promql->search->grpc: generate search group, took: {} ms",
-            start_ts.elapsed().as_millis()
-        );
-
-        // 3. search each group
-        for (start, end) in group {
-            let need_wal = plan.window.reaches(end, wal_floor);
-            let mut req = req.clone();
-            req.query.as_mut().unwrap().start = start;
-            req.query.as_mut().unwrap().end = end;
-            let resp = search_inner(&req, need_wal, query_tracker).await?;
-            log::info!(
-                "[trace_id {trace_id}] promql->search->grpc: group[{start}, {end}] need_wal: {need_wal}, get resp, took: {} ms",
-                start_ts.elapsed().as_millis()
-            );
-            results.push(resp);
-        }
+    for group in plan_search_groups(req).await? {
+        results.push(search_group(req, &group, query_tracker).await?);
     }
 
     let mut resp = cluster_rpc::MetricsQueryResponse {
@@ -257,145 +170,30 @@ pub async fn search(
     Ok(resp)
 }
 
+/// Streams each group's result to `tx` as soon as it is ready.
+/// The caller must send a returned error itself: a closed `tx` alone reads as a complete result.
 #[tracing::instrument(name = "promql:search:grpc:data", skip_all, fields(org_id = req.org_id))]
 pub async fn data(
     req: &cluster_rpc::MetricsQueryRequest,
     query_tracker: &QueryTracker,
-    tx: mpsc::Sender<Result<cluster_rpc::MetricsQueryResponse, tonic::Status>>,
+    tx: &mpsc::Sender<std::result::Result<cluster_rpc::MetricsQueryResponse, tonic::Status>>,
 ) -> Result<()> {
-    let query = req.query.as_ref().unwrap();
-
-    let start = query.start;
-    let end = query.end;
-    let step = query.step;
-    let trace_id = req.job.as_ref().unwrap().trace_id.to_string();
-    let org_id = &req.org_id;
-
-    let (data_tx, mut data_rx) =
-        mpsc::channel::<(value::Value, String, ScanStats, i64, Vec<String>)>(2);
-    let data_trace_id = trace_id.clone();
-    let job = req.job.clone();
-    tokio::task::spawn(async move {
-        loop {
-            match data_rx.recv().await {
-                None => {
-                    log::info!("[trace_id {data_trace_id}] promql->data->grpc: data streaming end");
-                    break;
-                }
-                Some((value, result_type, stats, took, warnings)) => {
-                    let mut resp = cluster_rpc::MetricsQueryResponse {
-                        job: job.clone(),
-                        took: took as i32,
-                        result_type: result_type.clone(),
-                        warnings,
-                        ..Default::default()
-                    };
-
-                    add_value(&mut resp, value);
-                    resp.scan_stats = Some(cluster_rpc::ScanStats::from(&stats));
-                    if let Err(e) = tx.send(Ok(resp)).await {
-                        log::error!(
-                            "[trace_id {data_trace_id}] promql->data->grpc: group[{start}, {end}] data streaming error: {e}",
-                        );
-                    }
-                }
-            }
-        }
-    });
-
-    let start_ts = std::time::Instant::now();
-    if start == end {
-        let need_wal = instant_need_wal(&trace_id, req, true).await?;
-        let ret = search_inner(req, need_wal, query_tracker).await?;
-        if let Err(e) = data_tx.send(ret).await {
-            log::error!("[trace_id {trace_id}] promql->data->grpc: send data error: {e}");
-        }
-        log::info!(
-            "[trace_id {trace_id}] promql->data->grpc: get data done, took: {} ms",
-            start_ts.elapsed().as_millis()
-        );
-        return Ok(());
-    }
-    // 1. get max records stream
-    let plan = match get_max_file_list(
-        &trace_id,
-        org_id,
-        &query.query,
-        start,
-        end,
-        query.query_exemplars,
-    )
-    .await
-    {
-        Ok(v) => v,
-        Err(e) => {
-            log::error!(
-                "[trace_id {trace_id}] promql->data->grpc: get max records stream error: {e}"
-            );
-            return Err(e);
-        }
-    };
-    log::info!(
-        "[trace_id {trace_id}] promql->data->grpc: get max records stream, took: {} ms",
-        start_ts.elapsed().as_millis()
-    );
-
-    // 2. generate search group with max records stream
-    let start_ts = std::time::Instant::now();
-    let memory_limit = memory_budget().quota(MemoryConsumer::DataFusionPool);
-    let group_step = grouping_step(step, query.query_exemplars);
-    let group = match generate_search_group(memory_limit, plan.files, start, end, group_step).await
-    {
-        Ok(v) => v,
-        Err(e) => {
-            log::error!(
-                "[trace_id {trace_id}] promql->data->grpc: generate search group error: {e}"
-            );
-            return Err(e);
-        }
-    };
-    if group.len() > 1 {
-        log::info!("[trace_id {trace_id}] promql->data->grpc: get groups {group:?}");
-    }
-    log::info!(
-        "[trace_id {trace_id}] promql->data->grpc: generate data group, took: {} ms",
-        start_ts.elapsed().as_millis()
-    );
-
-    // 3. search each group
-    // a super-cluster peer cannot see this cluster's ingesters, so it never sends a probe result
-    let wal_start_time =
-        if req.wal_start_time == 0 && wal_probe::needs_probe(&plan.window, start, end) {
-            wal_probe::wal_start_time(&trace_id, org_id, &plan.streams).await
-        } else {
-            req.wal_start_time
+    for group in plan_search_groups(req).await? {
+        let (value, result_type, stats, took, warnings) =
+            search_group(req, &group, query_tracker).await?;
+        let mut resp = cluster_rpc::MetricsQueryResponse {
+            job: req.job.clone(),
+            took: took as i32,
+            result_type,
+            warnings,
+            scan_stats: Some(cluster_rpc::ScanStats::from(&stats)),
+            ..Default::default()
         };
-    let wal_floor = request_floor(wal_start_time);
-    for (start, end) in group {
-        let need_wal = plan.window.reaches(end, wal_floor);
-        let mut req = req.clone();
-        req.query.as_mut().unwrap().start = start;
-        req.query.as_mut().unwrap().end = end;
-        let resp = search_inner(&req, need_wal, query_tracker).await?;
-        log::info!(
-            "[trace_id {trace_id}] promql->data->grpc: group[{start}, {end}] need_wal: {need_wal}, get resp, took: {} ms",
-            start_ts.elapsed().as_millis()
-        );
-        if let Err(e) = data_tx.send(resp).await {
-            log::error!(
-                "[trace_id {trace_id}] promql->data->grpc: group[{start}, {end}] send data error: {e}"
-            );
-            return Err(infra::errors::Error::Message(format!(
-                "Send to stream error: {e}"
-            )));
-        }
+        add_value(&mut resp, value);
+        tx.send(Ok(resp))
+            .await
+            .map_err(|e| infra::errors::Error::Message(format!("Send to stream error: {e}")))?;
     }
-
-    log::info!(
-        "[trace_id {trace_id}] promql->data->grpc: get data done, took: {} ms",
-        start_ts.elapsed().as_millis()
-    );
-
     Ok(())
 }
 
@@ -409,7 +207,8 @@ pub async fn search_inner(
     let trace_id = req.job.as_ref().unwrap().trace_id.to_string();
     let org_id = &req.org_id;
     let query = req.query.as_ref().unwrap();
-    let prom_expr = promql::parse(&query.query).map_err(DataFusionError::Execution)?;
+    let mut prom_expr = promql::parse(&query.query).map_err(DataFusionError::Execution)?;
+    promql::ast::value_alias::alias_value_label(&mut prom_expr);
     let (eval_start, eval_end, interval) = eval_window(query)?;
 
     let eval_stmt = parser::EvalStmt {
@@ -465,6 +264,109 @@ pub async fn search_inner(
     scan_stats.format_to_mb();
     let took = start.elapsed().as_millis() as i64;
     Ok((value, result_type, scan_stats, took, warnings))
+}
+
+/// Splits the request into the groups to evaluate one after another, oldest first.
+async fn plan_search_groups(req: &cluster_rpc::MetricsQueryRequest) -> Result<Vec<SearchGroup>> {
+    let query = req.query.as_ref().unwrap();
+    let (start, end, step) = (query.start, query.end, query.step);
+    let trace_id = req.job.as_ref().unwrap().trace_id.as_str();
+    let org_id = &req.org_id;
+    // a super-cluster peer cannot see this cluster's ingesters, so it never sends a probe result
+    let probe_if_unknown = query.query_data;
+
+    if start == end {
+        let need_wal = instant_need_wal(trace_id, req, probe_if_unknown).await?;
+        return Ok(vec![SearchGroup {
+            start,
+            end,
+            need_wal,
+        }]);
+    }
+
+    // 1. get max records stream
+    let start_ts = std::time::Instant::now();
+    let plan = get_max_file_list(
+        trace_id,
+        org_id,
+        &query.query,
+        start,
+        end,
+        query.query_exemplars,
+    )
+    .await
+    .inspect_err(|e| {
+        log::error!("[trace_id {trace_id}] promql->grpc: get max records stream error: {e}")
+    })?;
+    log::info!(
+        "[trace_id {trace_id}] promql->grpc: get max records stream, took: {} ms",
+        start_ts.elapsed().as_millis()
+    );
+
+    // 2. generate search group with max records stream
+    let start_ts = std::time::Instant::now();
+    // no cut without streaming, or with an `@` pin on the WAL
+    let cut = if config::get_config()
+        .search
+        .feature_metrics_streaming_agg_enabled
+        && !query.query_exemplars
+        && !query.query_data
+        && !req.is_super_cluster
+        && plan.window.pinned.is_none()
+    {
+        wal_cut(start, end, step, micros(plan.window.ahead), wal_head())
+    } else {
+        None
+    };
+    let memory_limit = memory_budget().quota(MemoryConsumer::DataFusionPool);
+    let group_step = grouping_step(step, query.query_exemplars);
+    let ranges = generate_search_groups(memory_limit, plan.files, start, end, group_step, cut)
+        .await
+        .inspect_err(|e| {
+            log::error!("[trace_id {trace_id}] promql->grpc: generate search group error: {e}")
+        })?;
+
+    // 3. decide which groups read the WAL
+    let wal_start_time = if probe_if_unknown
+        && req.wal_start_time == 0
+        && wal_probe::needs_probe(&plan.window, start, end)
+    {
+        wal_probe::wal_start_time(trace_id, org_id, &plan.streams).await
+    } else {
+        req.wal_start_time
+    };
+    let wal_floor = request_floor(wal_start_time);
+    let groups: Vec<_> = ranges
+        .into_iter()
+        .map(|(start, end)| SearchGroup {
+            start,
+            end,
+            need_wal: plan.window.reaches(end, wal_floor),
+        })
+        .collect();
+    log::info!(
+        "[trace_id {trace_id}] promql->grpc: search groups {groups:?}, wal cut {cut:?}, took: {} ms",
+        start_ts.elapsed().as_millis()
+    );
+    Ok(groups)
+}
+
+async fn search_group(
+    req: &cluster_rpc::MetricsQueryRequest,
+    group: &SearchGroup,
+    query_tracker: &QueryTracker,
+) -> Result<(value::Value, String, ScanStats, i64, Vec<String>)> {
+    let mut req = req.clone();
+    let query = req.query.as_mut().unwrap();
+    query.start = group.start;
+    query.end = group.end;
+    let ret = search_inner(&req, group.need_wal, query_tracker).await?;
+    log::info!(
+        "[trace_id {}] promql->grpc: {group:?} done, took: {} ms",
+        req.job.as_ref().unwrap().trace_id,
+        ret.3
+    );
+    Ok(ret)
 }
 
 /// The request's microsecond window as evaluator times, rejecting values they cannot hold.

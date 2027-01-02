@@ -174,6 +174,7 @@ vi.mock("@/utils/zincutils", async () => {
 
 vi.mock("@/utils/query/sqlIdentifiers", () => ({
   quoteSqlIdentifierIfNeeded: quoteSqlIdentifierIfNeededMock,
+  quoteTypedFieldName: quoteSqlIdentifierIfNeededMock,
 }));
 
 vi.mock("@/utils/date", () => ({
@@ -1376,12 +1377,13 @@ describe("useSearchQuery › free text (item 1)", () => {
       const real = await vi.importActual<typeof import("./logsUtils")>("./logsUtils");
       const { logsUtils } = await import("./logsUtils");
       vi.mocked(logsUtils).mockImplementationOnce(() => real.logsUtils() as any);
-      return useSearchQuery(gt).getQueryReq(false) as any;
+      const search = useSearchQuery(gt);
+      return { req: search.getQueryReq(false) as any, search };
     };
 
     it("leaves the size of an OFFSET without a LIMIT to the server, without paging", async () => {
       const sql = `SELECT * FROM "fts_a" WHERE msg = 'a\`b' OFFSET 5`;
-      const req = await sqlReq(sql);
+      const { req } = await sqlReq(sql);
 
       expect(getSql(req)).toBe(sql);
 
@@ -1390,10 +1392,15 @@ describe("useSearchQuery › free text (item 1)", () => {
     });
 
     it("uses the LIMIT as the size, without paging", async () => {
-      const req = await sqlReq('SELECT * FROM "fts_a" LIMIT 10 OFFSET 5');
+      const { req, search } = await sqlReq('SELECT * FROM "fts_a" LIMIT 10 OFFSET 5');
 
       expect(req.query.size).toBe(10);
       expect(mockState.searchObj.meta.resultGrid.showPagination).toBe(false);
+
+      // Building a payload that no search runs, as for a search job, keeps the shown rows.
+      mockState.searchObj.data.queryResults = { hits: [{ a: 1 }] };
+      search.buildSearch();
+      expect(mockState.searchObj.data.queryResults.hits).toEqual([{ a: 1 }]);
     });
   });
 
@@ -1649,6 +1656,51 @@ describe("useSearchQuery › free text (item 1)", () => {
     expect(sql).not.toContain(`from "a"`);
     expect(sql).not.toContain(`from "b"`);
   });
+
+  it.each([
+    ["(f1 != 'x' OR f1 is null)", ""],
+    ["f1 is not true", ""],
+    ["(f1 != 'x' OR f1 is null) and f2 = 'y'", "f2 = 'y'"],
+  ])("keeps a stream without the excluded field: %s", (filter, whereB) => {
+    const f2 = { name: "f2", type: "Utf8" };
+    select(
+      { name: "a", schema: [{ name: "f1", type: "Utf8" }, f2], settings: {} },
+      { name: "b", schema: [f2], settings: {} },
+    );
+    mockState.searchObj.data.stream.selectedStreamFields = [
+      { name: "f1", streams: ["a"] },
+      { name: "f2", streams: ["a", "b"] },
+    ];
+    mockState.searchObj.data.query = filter;
+    const { buildSearch, resolveWhereForStream } = useSearchQuery(gt);
+
+    const sql = getSql(buildSearch());
+
+    expect(mockState.searchObj.data.stream.missingStreamMultiStreamFilter).toEqual([]);
+    expect(sql).toContain(`from "a"  WHERE ${filter}`);
+    expect(sql).toContain(`from "b"`);
+    expect(resolveWhereForStream(filter, "b")).toBe(whereB);
+  });
+
+  it.each(["CAST(f1 AS int) = 1", "NOT f1 = 'y'", "CAST(f3 AS int) = 1", "NOT f3 = 'y'"])(
+    "leaves out a stream when another condition still needs the field: %s",
+    (condition) => {
+      const f2 = { name: "f2", type: "Utf8" };
+      select(
+        { name: "a", schema: [{ name: "f1", type: "Utf8" }, f2], settings: {} },
+        { name: "b", schema: [f2], settings: {} },
+      );
+      mockState.searchObj.data.stream.selectedStreamFields = [
+        { name: "f1", streams: ["a"] },
+        { name: "f3", streams: ["a"] },
+        { name: "f2", streams: ["a", "b"] },
+      ];
+      mockState.searchObj.data.query = `(f1 != 'x' OR f1 is null) and ${condition}`;
+      const { buildSearch } = useSearchQuery(gt);
+
+      expect(getSql(buildSearch())).not.toContain(`from "b"`);
+    },
+  );
 
   it("sends an unparseable multi-stream filter unchanged instead of a client error (AC5.6-multi)", () => {
     select(ftsStream("fts_a"), ftsStream("fts_d"));

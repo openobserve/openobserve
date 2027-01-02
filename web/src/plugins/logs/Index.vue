@@ -69,7 +69,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="logs-search-bar"
               ref="searchBarRef"
               :fieldValues="fieldValues"
-              @searchdata="searchData"
+              @searchdata="searchData('explicit')"
               @onChangeInterval="onChangeInterval"
               @onChangeTimezone="refreshTimezone"
               @handleQuickModeChange="handleQuickModeChange"
@@ -366,10 +366,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <div
                       v-else-if="
                         searchObj.meta.logsVisualizeToggle === 'logs' &&
-                        searchObj.data.queryResults.hasOwnProperty('hits') &&
-                        searchObj.data.queryResults.hits.length == 0 &&
                         searchObj.loading === false &&
-                        searchObj.meta.searchApplied == true
+                        searchObj.meta.searchApplied == true &&
+                        searchOutcome(searchObj) === 'noMatch'
                       "
                       class="flex h-full flex-col"
                       data-test="logs-search-no-events-found-text"
@@ -423,7 +422,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         searchObj.data.queryResults.hasOwnProperty('hits') &&
                         searchObj.data.queryResults.hits.length == 0 &&
                         searchObj.loading === false &&
-                        searchObj.meta.searchApplied == false
+                        (searchObj.meta.searchApplied == false ||
+                          searchOutcome(searchObj) === 'none')
                       "
                     >
                       <LogsPermalinkBanner
@@ -498,7 +498,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           @update:scroll="getMoreData"
                           @update:recordsPerPage="getMoreDataRecordsPerPage"
                           @expandlog="toggleExpandLog"
-                          @run-query="searchData"
+                          @run-query="searchData()"
                           @jump-to-stream-data="onJumpToStreamData"
                           @open-mobile-fields="mobileFieldsOpen = true"
                         />
@@ -643,6 +643,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     @pick-stream="onPickStream"
                     @search-field="onSearchField"
                   />
+                  <LogsNoFtsPanel
+                    v-else-if="searchObj.data.freeTextBlocked && searchObj.loading === false"
+                    :streams="noFtsPanelStreams"
+                    :term="noFtsRecoveryTerm"
+                    :recovery-streams="noFtsRecoverySchemas"
+                    :selected-streams="searchObj.data.stream.selectedStream"
+                    @clear-run="onNoFtsClearRun"
+                    @field-search="onNoFtsFieldSearch"
+                    @configure="onConfigureFreeTextStream"
+                  />
                   <LogsErrorState
                     v-else-if="searchObj.data.filterErrMsg !== '' && searchObj.loading === false"
                     data-test="logs-drill-down-filter-error-message"
@@ -747,7 +757,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     @action="() => searchBarRef?.handleRunQueryFn?.()"
                   />
                   <LogsNoEventsState
-                    v-else-if="searchObj.meta.searchApplied === true && !drillDownCleared"
+                    v-else-if="
+                      searchObj.meta.searchApplied === true &&
+                      !drillDownCleared &&
+                      searchOutcome(searchObj) !== 'none'
+                    "
                     data-test="logs-drill-down-no-events-found-text"
                     :sql-mode="shownResultsQuery.sqlMode"
                     :query="shownResultsQuery.query"
@@ -874,6 +888,7 @@ import {
   onUnmounted,
   onErrorCaptured,
 } from "vue";
+import { searchFoundRows, searchOutcome } from "@/utils/logs/searchOutcome";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { raw, useI18nTyped } from "@/types/i18n";
@@ -923,7 +938,12 @@ import { type ActivationState, PageType } from "@/ts/interfaces/logs.ts";
 import { isWebSocketEnabled, isStreamingEnabled } from "@/utils/zincutils";
 import { allSelectionFieldsHaveAlias } from "@/utils/query/visualizationUtils";
 import { shouldReloadStreamFieldsForVisualize } from "@/utils/logs/visualizeStreamFields";
-import { pruneInterestingFields } from "@/utils/logs/interestingFields";
+import {
+  addFieldToGroupBy,
+  isFieldSelected,
+  pruneInterestingFields,
+  removeFieldFromGroupBy,
+} from "@/utils/logs/interestingFields";
 import useAiChat from "@/composables/useAiChat";
 import { logsUtils } from "@/composables/useLogs/logsUtils";
 import { addLogsCellFilter } from "@/components/common/fieldPanel/logs/logsValueFilters";
@@ -944,7 +964,10 @@ import useStreams from "@/composables/useStreams";
 import { contextRegistry } from "@/composables/contextProviders";
 import { createLogsContextProvider } from "@/composables/contextProviders/logsContextProvider";
 import StreamFieldPanel from "@/components/common/fieldPanel/StreamFieldPanel.vue";
-import useLogsFieldSource from "@/components/common/fieldPanel/useLogsFieldSource";
+import useLogsFieldSource, {
+  followGridRuns,
+  followPatternsRun,
+} from "@/components/common/fieldPanel/useLogsFieldSource";
 import LogsStreamQuickPicks from "@/plugins/logs/LogsStreamQuickPicks.vue";
 import FeatureLockExempt from "@/components/common/FeatureLockExempt.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -1034,7 +1057,7 @@ import {
   recoveryCardsFor,
   searchTextReplacement,
 } from "@/composables/useLogs/freeTextSearch";
-import { isAutoRunActive, type RunContext } from "@/composables/useLogs/useAutoRun";
+import { isAutoRunActive, type RunContext, type RunReason } from "@/composables/useLogs/useAutoRun";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import {
   logsRowNavAnnouncement,
@@ -1093,6 +1116,10 @@ const AnomalyOriginBanner = defineAsyncComponent(
   () => import("@/components/alerts/AnomalyOriginBanner.vue"),
 );
 
+// Runs the user asked for by hand; with them every open field's counts from before go stale.
+const MANUAL_RUN_REASONS = new Set<RunReason>(["run", "run-anyway", "narrow"]);
+const isManualRun = (reason: RunReason) => MANUAL_RUN_REASONS.has(reason);
+
 export default defineComponent({
   name: "PageSearch",
   components: {
@@ -1142,8 +1169,8 @@ export default defineComponent({
       this.searchBarRef?.markZoom?.(date);
       this.searchBarRef.dateTimeRef.setCustomDate("absolute", date);
     },
-    searchData() {
-      this.autoRun.engine.requestRun("run");
+    searchData(reason: "run" | "explicit" = "run") {
+      this.autoRun.engine.requestRun(reason);
 
       analytics.track("logs_search_run", {
         stream_name: this.searchObj.data.stream.selectedStream.join(","),
@@ -1327,14 +1354,15 @@ export default defineComponent({
     const drillDownSamples = ref<Record<string, unknown>[]>(
       searchObj.data.queryResults?.hits ?? [],
     );
+    // The VRL can leave no samples of a search that found rows.
+    const drillDownFoundRows = ref(searchFoundRows(searchObj));
     const drillDownRunKey = ref(0);
     // Set when the query is cleared, so Drill down waits for the next run instead of showing the old search.
     const drillDownCleared = ref(false);
     // Identifies a page histogram request, so Drill down only reuses one built from the search it analyses.
     const histogramQueryKey = (): string | null => {
       const query = searchObj.data.histogramQuery?.query;
-      // A VRL function may drop or reshape rows, so its histogram is not Drill down's.
-      if (!query || query.query_fn) return null;
+      if (!query) return null;
       return JSON.stringify([query.sql, query.start_time, query.end_time]);
     };
     const drillDownHistogramKey = ref<string | null>(null);
@@ -1368,6 +1396,7 @@ export default defineComponent({
       drillDownHistogramKey.value = histogramQueryKey();
       drillDownRange.value = currentDrillDownRange();
       drillDownSamples.value = searchObj.data.queryResults?.hits ?? [];
+      drillDownFoundRows.value = searchFoundRows(searchObj);
       clearSelectionOutside(drillDownRange.value);
       drillDownRunKey.value++;
     };
@@ -1404,6 +1433,7 @@ export default defineComponent({
       () => searchObj.data.stream.selectedStream.join(","),
       () => {
         drillDownSamples.value = [];
+        drillDownFoundRows.value = false;
         const custom = searchObj.meta.drillDownCustomSelection;
         const selected: string[] = searchObj.data.stream.selectedStream;
         // An empty pick is a transient while a link restores; dropping its stream invalidates the predicate.
@@ -1771,13 +1801,13 @@ export default defineComponent({
       },
     );
 
-    const runQueryFn = async (reason: "run" | "url" = "run") => {
+    const runQueryFn = async (reason: "explicit" | "url" = "explicit") => {
       searchObj.runQuery = false;
       if (!searchObj.data.stream.selectedStream.length) {
         searchObj.loading = false;
         return "skipped";
       }
-      return autoRun.engine.requestRun(reason === "url" ? "url" : "run");
+      return autoRun.engine.requestRun(reason);
     };
 
     const showRanFilter = (generationId: number, ranQuery: string) => {
@@ -1805,6 +1835,8 @@ export default defineComponent({
       let mode: "full" | "page" | "page-size" = "full";
       if (ctx.op === "page") mode = ctx.reason === "page-size" ? "page-size" : "page";
       const origin = ctx.reason === "refresh" ? REFRESH_QUERY_ORIGIN : initOriginForRun(ctx.origin);
+      if (mode === "full")
+        gridRuns.note({ tick: ctx.reason === "refresh", manual: isManualRun(ctx.reason) });
       try {
         await runGridSearch(generationId, mode, origin);
         if (mode === "full") showRanFilter(generationId, ranQuery);
@@ -1853,7 +1885,6 @@ export default defineComponent({
         return;
       }
 
-      searchObj.meta.resultGrid.showPagination = false;
       searchObj.loading = true;
 
       try {
@@ -1911,6 +1942,7 @@ export default defineComponent({
           engine.recordPatternsComplete(generationId);
 
         settle();
+        return !patternsState.value?.error;
       } catch (error) {
         console.error("[Index] Error extracting patterns:", error);
         searchObj.loading = false;
@@ -1928,7 +1960,12 @@ export default defineComponent({
       autoRun.engine.registerAbort(ctx.generation.id, () => cancelPatterns());
       // Extraction has no cache to bypass; a leftover one-shot flag would skip the next Search run's cache.
       searchObj.meta.clearCache = false;
-      await extractPatternsForCurrentQuery(ctx.generation.id, ctx.signature.query);
+      // The field panel stays up in Patterns mode, so its counts follow this run as they follow a grid run.
+      await followPatternsRun(
+        fieldSource,
+        () => extractPatternsForCurrentQuery(ctx.generation.id, ctx.signature.query),
+        { manual: isManualRun(ctx.reason) },
+      );
     };
 
     // Main method for handling before mount logic
@@ -2418,9 +2455,9 @@ export default defineComponent({
               const rewrite = usable?.armRewrites.get(stream);
               const armWhere = textWhere
                 ? `WHERE ${textWhere[index]}`
-                : rewrite
-                  ? `WHERE ${rewrite}`
-                  : whereClause;
+                : rewrite === undefined
+                  ? whereClause
+                  : rewrite && `WHERE ${rewrite}`;
               const fieldList = armSelectList(quickFields, armFields(stream));
               searchObj.data.query += `SELECT ${fieldList}${selectFields} FROM "${stream}" ${armWhere}`;
             });
@@ -2501,8 +2538,8 @@ export default defineComponent({
       // Live ticks fetch no count, so leaving live mode runs once to show the real total.
       if (liveRowsShown && !(Number(searchObj.meta.refreshInterval) > 0)) {
         liveRowsShown = false;
-        // "run" is explicit and would execute unsaved editor edits.
-        if (!searchObj.meta.editorDirty) autoRun.engine.requestRun("run");
+        // "explicit" would execute unsaved editor edits.
+        if (!searchObj.meta.editorDirty) autoRun.engine.requestRun("explicit");
       }
     };
 
@@ -2553,9 +2590,7 @@ export default defineComponent({
       const stream = searchObj.data.stream;
       const noStreamsInOrg = !searchObj.loadingStream && noUserStreamsInOrg.value;
       const noStreamSelected = !noUserStreamsInOrg.value && stream.selectedStream.length === 0;
-      const hasRows = searchObj.loading
-        ? drillDownSamples.value.length > 0
-        : searchObj.data.queryResults.hits?.length > 0;
+      const hasRows = searchObj.loading ? drillDownFoundRows.value : searchFoundRows(searchObj);
       return (
         !searchObj.meta.sqlMode &&
         !drillDownCleared.value &&
@@ -2871,7 +2906,12 @@ export default defineComponent({
       field: string,
       raw: string | null,
       action: "include" | "exclude",
-    ) => getFilterExpressionByFieldType(field, raw, action);
+    ) => {
+      const term = getFilterExpressionByFieldType(field, raw, action);
+      // `!=` drops the rows without the field; `is not` keeps or tests them itself.
+      if (action === "include" || !/^\S+ != /.test(term)) return term;
+      return `(${term} OR ${term.slice(0, term.indexOf(" != "))} is null)`;
+    };
 
     const isIntegerField = (field: string) =>
       /^u?int/i.test(drillDownFields.value.find((f) => f.name === field)?.type ?? "");
@@ -3325,6 +3365,19 @@ export default defineComponent({
         setInterestingFieldInSQLQuery(field, isFieldExistInSQL),
     });
 
+    // Open fields are never refetched by a run; each one whose counts predate a successful run offers its own refresh.
+    const gridRuns = followGridRuns(fieldSource, autoRun.onRunSettled);
+    onBeforeUnmount(gridRuns.stop);
+    // A cancelled run never settles, yet the rows it brought are the results on screen.
+    watch(
+      () => searchObj.meta.runCancelled?.logs === true,
+      (cancelled) => {
+        if (!cancelled) return;
+        const partial = searchObj.meta.runOutcome?.logs === "partial";
+        gridRuns.cancelled(partial && !!searchObj.data.queryResults?.hits?.length);
+      },
+    );
+
     // A hidden panel shows no values, so its open lists close and their fetches stop.
     watch(
       () => (isMobile.value ? mobileFieldsOpen.value : searchObj.meta.showFields),
@@ -3346,6 +3399,7 @@ export default defineComponent({
               searchObj.data.stream.interestingFieldList.splice(index, 1);
             }
             parsedSQL.columns = filteredData;
+            removeFieldFromGroupBy(parsedSQL, field.name);
           }
         } else {
           if (searchObj.data.stream.selectedStream.length > 1) {
@@ -3365,14 +3419,15 @@ export default defineComponent({
             if (stream.name === parsedSQL?.from?.[0]?.table) {
               stream.schema.forEach((stream_field) => {
                 if (field.name === stream_field.name) {
-                  parsedSQL.columns.push({
-                    expr: {
-                      type: "column_ref",
-                      table: fieldTable,
-                      column: buildColumnIdentifierAst(field.name),
-                    },
-                    type: "expr",
-                  });
+                  const expr = {
+                    type: "column_ref",
+                    table: fieldTable,
+                    column: buildColumnIdentifierAst(field.name),
+                  };
+                  if (!isFieldSelected(parsedSQL.columns, field.name)) {
+                    parsedSQL.columns.push({ expr, type: "expr" });
+                  }
+                  addFieldToGroupBy(parsedSQL, expr, field.name);
                 }
               });
             }
@@ -3602,6 +3657,37 @@ export default defineComponent({
     const isSelectStarForTable = (): boolean =>
       store.state.zoConfig.quick_mode_enabled === true &&
       isSimpleSelectAllQuery(getEffectiveVisualizeQuery());
+
+    // The query as typed before the chart builder rewrote it, and the SQL the builder first made from it.
+    let typedBeforeBuild: {
+      query: string;
+      sqlMode: boolean;
+      state: "opening" | "initialized" | "generated";
+      generated?: string;
+    } | null = null;
+
+    // Runs before the builder mounts and reads the query. An edited chart keeps the query it wrote.
+    watch(
+      () => searchObj.meta.logsVisualizeToggle,
+      (mode, previous) => {
+        if (mode === "build") {
+          const { data, meta } = searchObj;
+          typedBeforeBuild = data.query?.trim()
+            ? { query: data.query, sqlMode: meta.sqlMode, state: "opening" }
+            : null;
+          return;
+        }
+        const typed = typedBeforeBuild;
+        typedBeforeBuild = null;
+        if (previous !== "build" || !typed || typed.sqlMode !== searchObj.meta.sqlMode) return;
+        if (typed.state === "generated" && searchObj.data.query === typed.generated) {
+          searchObj.data.query = typed.query;
+          searchObj.data.editorValue = typed.query;
+          // The chart's run left its SQL in the URL, which a reload would bring back.
+          void updateUrlQueryParams(null, null, "replace");
+        }
+      },
+    );
 
     watch(
       () => [searchObj?.meta?.logsVisualizeToggle],
@@ -4365,6 +4451,7 @@ export default defineComponent({
 
     // Build Query Page handlers
     const onBuildApply = (query: string) => {
+      typedBeforeBuild = null;
       // Apply the generated query from build page
       searchObj.data.query = query;
       searchObj.meta.logsVisualizeToggle = "logs";
@@ -4380,6 +4467,8 @@ export default defineComponent({
       !!(buildQueryPageRef.value as { freeTextNotice?: boolean } | null)?.freeTextNotice;
 
     const onBuildQueryGenerated = async (query: string) => {
+      // Generated after the user left the tab, so it would overwrite the restored query.
+      if (searchObj.meta.logsVisualizeToggle !== "build") return;
       // While the notice shows the builder has no SQL for the filter; "" would erase Search.
       if (isBuildFilterHeld()) return;
       if (searchObj.meta.sqlMode) {
@@ -4390,8 +4479,13 @@ export default defineComponent({
         // SQL mode OFF: extract only the WHERE clause and sync that
         // so the search bar stays in filter mode
         const whereClause = await extractWhereClause(query);
+        if (searchObj.meta.logsVisualizeToggle !== "build") return;
         searchObj.data.query = whereClause;
         searchObj.data.editorValue = whereClause;
+      }
+      if (typedBeforeBuild?.state === "initialized") {
+        typedBeforeBuild.generated = searchObj.data.query;
+        typedBeforeBuild.state = "generated";
       }
     };
 
@@ -4442,6 +4536,7 @@ export default defineComponent({
         }
 
         // Custom → Builder: clear fields and query
+        typedBeforeBuild = null;
         await nextTick();
         buildRemoveXYFilters();
         buildUpdateXYFieldsForCustomQueryMode();
@@ -4457,6 +4552,7 @@ export default defineComponent({
     };
 
     const onBuildInitialized = () => {
+      if (typedBeforeBuild?.state === "opening") typedBeforeBuild.state = "initialized";
       // Mark that we've processed the first build toggle
       // After this, chart type will always be auto-selected on tab switch
       if (isFirstBuildToggle.value) {
@@ -4987,7 +5083,7 @@ export default defineComponent({
         !searchObj.data.queryResults?.hits?.length,
     );
     const showSearchCancelledState = computed(
-      () => gridRunCancelled.value && !searchObj.data.queryResults?.hits?.length,
+      () => gridRunCancelled.value && !searchFoundRows(searchObj),
     );
     const showSearchCancelledNotice = computed(
       () => gridRunCancelled.value && !!searchObj.data.queryResults?.hits?.length,
@@ -5000,9 +5096,7 @@ export default defineComponent({
       if (searchObj.meta.logsVisualizeToggle === "patterns") {
         return !patternsState.value?.patterns?.patterns?.length;
       }
-      return (
-        searchObj.meta.logsVisualizeToggle === "logs" && !searchObj.data.queryResults?.hits?.length
-      );
+      return searchObj.meta.logsVisualizeToggle === "logs" && !searchFoundRows(searchObj);
     });
     const showGuardBanner = computed(() => guardBlocksGrid.value && !showGuardEmptyState.value);
     // A re-run rewrites the error before it fails again, so the kept panel holds the error it last showed.
@@ -5322,6 +5416,7 @@ export default defineComponent({
       onPermalinkAddSearchTerm,
       runSearchAround,
       onSharedPageGo,
+      searchOutcome,
       refreshHistogramChart,
       onChangeInterval,
       onAutoIntervalTrigger,
@@ -5471,7 +5566,7 @@ export default defineComponent({
         newVal == true &&
         oldVal == false &&
         this.searchObj.meta?.histogramDirtyFlag == true &&
-        this.searchObj.data.queryResults?.hits?.length > 0
+        searchFoundRows(this.searchObj)
       ) {
         this.searchObj.meta.resetPlotChart = true;
         this.searchObj.data.queryResults.aggs = [];
@@ -5590,7 +5685,7 @@ export default defineComponent({
         this.searchObj.meta.showHistogram == true
       ) {
         this.searchObj.meta.histogramDirtyFlag = false;
-        this.handleRunQuery();
+        this.handleRunQuery(false, "explicit");
         this.refreshHistogramChart();
       }
     },

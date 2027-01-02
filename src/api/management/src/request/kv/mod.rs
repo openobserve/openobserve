@@ -19,11 +19,16 @@ use axum::{
     http::{StatusCode, header::CONTENT_TYPE},
     response::{IntoResponse, Response},
 };
-#[cfg(feature = "enterprise")]
-use config::meta::autoobserve::{is_reserved_kv_key, kv_key_in_namespace};
 use hashbrown::HashMap;
 
 use crate::{common::meta::http::HttpResponse as MetaHttpResponse, service::kv};
+
+/// Every key of this API is stored under it, so no caller can reach a system row of `kv_store`.
+/// `kv_store::list` puts it in a LIKE pattern unescaped, so it must not contain `_` or `%`.
+pub const USER_KEY_PREFIX: &str = "user/";
+
+/// What the prefix leaves a caller of the 256 characters of the `key` column.
+const MAX_USER_KEY_CHARS: usize = 256 - USER_KEY_PREFIX.len();
 
 /// GetValue
 
@@ -46,7 +51,6 @@ use crate::{common::meta::http::HttpResponse as MetaHttpResponse, service::kv};
       ),
     responses(
         (status = 200, description = "Success",  content_type = "text/plain", body = String),
-        (status = 403, description = "Reserved key", content_type = "application/json", body = Object),
         (status = 404, description = "NotFound", content_type = "text/plain", body = String),
     ),
     extensions(
@@ -55,11 +59,7 @@ use crate::{common::meta::http::HttpResponse as MetaHttpResponse, service::kv};
     )
 )]
 pub async fn get(Path((org_id, key)): Path<(String, String)>) -> Response {
-    #[cfg(feature = "enterprise")]
-    if is_reserved(&key) {
-        return reserved_key_refused();
-    }
-    match kv::get(&org_id, &key).await {
+    match kv::get(&org_id, &stored_key(&key)).await {
         Ok(value) => (
             StatusCode::OK,
             [(CONTENT_TYPE, "text/plain; charset=utf-8")],
@@ -92,12 +92,12 @@ pub async fn get(Path((org_id, key)): Path<(String, String)>) -> Response {
     ),
     params(
         ("org_id" = String, Path, description = "Organization name"),
-        ("key" = String, Path, description = "Key name"),
+        ("key" = String, Path, description = "Key name, at most 251 characters"),
       ),
     request_body(content = String, description = "Value of the key", content_type = "text/plain"),
     responses(
         (status = 200, description = "Success", content_type = "text/plain", body = String),
-        (status = 403, description = "Reserved key", content_type = "application/json", body = Object),
+        (status = 400, description = "Key is too long", content_type = "application/json", body = Object),
         (status = 500, description = "Failure", content_type = "text/plain", body = String),
     ),
     extensions(
@@ -107,11 +107,12 @@ pub async fn get(Path((org_id, key)): Path<(String, String)>) -> Response {
 )]
 pub async fn set(Path((org_id, key)): Path<(String, String)>, body: Bytes) -> Response {
     let key = key.trim();
-    #[cfg(feature = "enterprise")]
-    if is_reserved(key) {
-        return reserved_key_refused();
+    if key.chars().count() > MAX_USER_KEY_CHARS {
+        return MetaHttpResponse::bad_request(format!(
+            "The key is longer than {MAX_USER_KEY_CHARS} characters"
+        ));
     }
-    match kv::set(&org_id, key, body).await {
+    match kv::set(&org_id, &stored_key(key), body).await {
         Ok(_) => (
             StatusCode::OK,
             [(CONTENT_TYPE, "text/plain; charset=utf-8")],
@@ -151,7 +152,6 @@ pub async fn set(Path((org_id, key)): Path<(String, String)>, body: Bytes) -> Re
       ),
     responses(
         (status = 200, description = "Success",  content_type = "text/plain", body = String),
-        (status = 403, description = "Reserved key", content_type = "application/json", body = Object),
         (status = 404, description = "NotFound", content_type = "text/plain", body = String),
     ),
     extensions(
@@ -160,11 +160,7 @@ pub async fn set(Path((org_id, key)): Path<(String, String)>, body: Bytes) -> Re
     )
 )]
 pub async fn delete(Path((org_id, key)): Path<(String, String)>) -> Response {
-    #[cfg(feature = "enterprise")]
-    if is_reserved(&key) {
-        return reserved_key_refused();
-    }
-    match kv::delete(&org_id, &key).await {
+    match kv::delete(&org_id, &stored_key(&key)).await {
         Ok(_) => (
             StatusCode::OK,
             [(CONTENT_TYPE, "text/plain; charset=utf-8")],
@@ -200,7 +196,7 @@ pub async fn delete(Path((org_id, key)): Path<(String, String)>) -> Response {
         ("prefix" = Option<String>, Query, description = "Key prefix"),
       ),
     responses(
-        (status = 200, description = "Success; reserved keys are never listed", content_type = "application/json", body = inline(Vec<String>)),
+        (status = 200, description = "Success", content_type = "application/json", body = inline(Vec<String>)),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Key Values", "operation": "list"})),
@@ -212,8 +208,15 @@ pub async fn list(
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
     let prefix = query.get("prefix").map(|s| s.as_str()).unwrap_or("");
-    match kv::list(&org_id, prefix).await {
-        Ok(keys) => MetaHttpResponse::json(listable(keys)),
+    match kv::list(&org_id, &stored_key(prefix)).await {
+        Ok(keys) => {
+            // LIKE ignores case on SQLite, so a row outside the prefix can match too.
+            let keys: Vec<&str> = keys
+                .iter()
+                .filter_map(|key| key.strip_prefix(USER_KEY_PREFIX))
+                .collect();
+            MetaHttpResponse::json(keys)
+        }
         Err(err) => {
             log::error!("list KV keys: {prefix}, error: {err}");
             let keys: Vec<String> = Vec::new();
@@ -222,53 +225,22 @@ pub async fn list(
     }
 }
 
-/// The namespaces hold investigation marks, owners' dismissals of hidden alerts (P4-Q2) and the
-/// installation's toolset apps.
-#[cfg(feature = "enterprise")]
-fn reserved_key_refused() -> Response {
-    MetaHttpResponse::forbidden(
-        "This key is reserved for OpenObserve features and cannot be read or changed here.",
-    )
-}
-
-/// AutoObserve rows hold alert marks; `ai_toolsets/` rows hold the installation's sealed OAuth
-/// apps.
-#[cfg(feature = "enterprise")]
-fn is_reserved(key: &str) -> bool {
-    is_reserved_kv_key(key)
-        || kv_key_in_namespace(key, config::prebuilt_ai_toolsets::SHARED_APPS_KV_NAMESPACE)
-}
-
-#[cfg(feature = "enterprise")]
-fn listable(keys: Vec<String>) -> Vec<String> {
-    keys.into_iter().filter(|key| !is_reserved(key)).collect()
-}
-
-#[cfg(not(feature = "enterprise"))]
-fn listable(keys: Vec<String>) -> Vec<String> {
-    keys
+fn stored_key(key: &str) -> String {
+    format!("{USER_KEY_PREFIX}{key}")
 }
 
 #[cfg(test)]
 mod tests {
     use axum::{Router, body::Body, http::Request, routing};
-    #[cfg(feature = "enterprise")]
-    use config::meta::autoobserve::{dismissal_key, marks::protected_key};
-    use infra::table::{entity::kv_store::Entity, kv_store};
-    use sea_orm::{ConnectionTrait, Schema};
+    use infra::table::kv_store;
     use tower::ServiceExt;
 
     use super::*;
+    use crate::request::security::tests::meta_store;
 
     async fn setup() -> String {
-        infra::db::create_table().await.unwrap();
-        let conn = infra::db::get_orm_client_rw().await;
-        let backend = conn.get_database_backend();
-        let mut stmt = Schema::new(backend).create_table_from_entity(Entity);
-        conn.execute(backend.build(stmt.if_not_exists()))
-            .await
-            .unwrap();
-        format!("kvguard{}", config::ider::uuid())
+        meta_store().await;
+        format!("kvprefix{}", config::ider::uuid())
     }
 
     fn app() -> Router {
@@ -298,150 +270,142 @@ mod tests {
         kv_store::get(org, key).await.unwrap().map(|m| m.value)
     }
 
-    #[cfg(feature = "enterprise")]
-    #[tokio::test]
-    async fn setting_a_reserved_key_is_forbidden_and_stores_nothing() {
-        let org = setup().await;
-        let key = protected_key("a1", "host=a");
-        let resp = set(
-            Path((org.clone(), key.clone())),
-            Bytes::from_static(b"forged"),
-        )
-        .await;
-        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
-        assert_eq!(stored(&org, &key).await, None);
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[tokio::test]
-    async fn deleting_a_reserved_key_is_forbidden_and_keeps_it() {
-        let org = setup().await;
-        let key = protected_key("a1", "host=a");
-        kv_store::set(&org, &key, b"mark").await.unwrap();
-        let resp = delete(Path((org.clone(), key.clone()))).await;
-        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
-        assert_eq!(stored(&org, &key).await.as_deref(), Some(&b"mark"[..]));
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[tokio::test]
-    async fn a_reserved_key_cannot_be_read_or_listed_through_kv() {
-        let org = setup().await;
-        let dismissal = dismissal_key("a1", "f1");
-        kv_store::set(&org, &dismissal, b"{\"note\":\"secret\"}")
-            .await
-            .unwrap();
-        kv_store::set(&org, &protected_key("a1", "host=a"), b"mark")
-            .await
-            .unwrap();
-        kv_store::set(&org, "cfg/x", b"v").await.unwrap();
-        for uri_key in [
-            "_o2_ao%2Fdismissal%2Fa1%2Ff1",
-            "%5Fo2_ao%2Fdismissal%2Fa1%2Ff1",
-        ] {
-            let (status, body) = send("GET", &format!("/{org}/kv/{uri_key}"), "").await;
-            assert_eq!(status, StatusCode::FORBIDDEN, "{uri_key}");
-            assert!(
-                body.contains("reserved for OpenObserve features") && !body.contains("secret"),
-                "{body}"
-            );
-            assert!(!body.contains("alert analysis"), "{body}");
-        }
-        let (status, body) = send("GET", &format!("/{org}/kv"), "").await;
-        assert_eq!((status, body.as_str()), (StatusCode::OK, r#"["cfg/x"]"#));
-        let (status, body) = send("GET", &format!("/{org}/kv?prefix=_o2_ao%2F"), "").await;
-        assert_eq!((status, body.as_str()), (StatusCode::OK, "[]"));
-        let (status, body) = send("GET", &format!("/{org}/kv/cfg%2Fx"), "").await;
-        assert_eq!((status, body.as_str()), (StatusCode::OK, "v"));
+    async fn listed(org: &str, query: &str) -> Vec<String> {
+        let (status, body) = send("GET", &format!("/{org}/kv{query}"), "").await;
+        assert_eq!(status, StatusCode::OK, "{query}");
+        let mut keys: Vec<String> = config::utils::json::from_str(&body).unwrap();
+        keys.sort();
+        keys
     }
 
     #[tokio::test]
-    async fn ordinary_keys_set_read_and_delete() {
+    async fn a_user_key_is_stored_under_the_prefix_and_served_under_its_own_name() {
         let org = setup().await;
         for (uri_key, key) in [
             ("settings", "settings"),
             ("dash%2Flayout", "dash/layout"),
-            ("o2_ao%2Fmark", "o2_ao/mark"),
-            ("my%2F_o2_ao%2Fmark", "my/_o2_ao/mark"),
+            ("starter_pack.kubernetes.1", "starter_pack.kubernetes.1"),
+            ("user%2Fsettings", "user/settings"),
+            ("sample_data", "sample_data"),
         ] {
             let uri = format!("/{org}/kv/{uri_key}");
-            assert_eq!(send("POST", &uri, "v").await.0, StatusCode::OK, "{key}");
-            assert_eq!(stored(&org, key).await.as_deref(), Some(&b"v"[..]));
+            assert_eq!(send("POST", &uri, "v").await, (StatusCode::OK, "OK".into()));
+            let row = format!("user/{key}");
+            assert_eq!(kv_store::list(&org, "").await.unwrap(), [row.as_str()]);
+            assert_eq!(stored(&org, &row).await.as_deref(), Some(&b"v"[..]));
             assert_eq!(send("GET", &uri, "").await, (StatusCode::OK, "v".into()));
+            assert_eq!(listed(&org, "").await, [key]);
             assert_eq!(send("DELETE", &uri, "").await.0, StatusCode::OK, "{key}");
-            assert_eq!(stored(&org, key).await, None);
+            assert_eq!(send("GET", &uri, "").await.0, StatusCode::NOT_FOUND);
+            assert!(kv_store::list(&org, "").await.unwrap().is_empty(), "{key}");
         }
     }
 
-    #[cfg(not(feature = "enterprise"))]
     #[tokio::test]
-    async fn a_build_without_enterprise_reserves_no_key() {
+    async fn a_system_row_cannot_be_read_listed_overwritten_or_deleted() {
+        for (system_key, uri_keys) in [
+            (
+                "sample_data",
+                &["sample_data", "SAMPLE_DATA", "%20sample_data%20"][..],
+            ),
+            (
+                "_o2_ao/mark/x",
+                &[
+                    "_o2_ao%2Fmark%2Fx",
+                    "%5Fo2%5Fao%2fmark%2fx",
+                    "_O2_AO%2Fmark%2Fx",
+                    "%2F_o2_ao%2Fmark%2Fx",
+                    "%09_o2_ao%2Fmark%2Fx%20",
+                    "_o2_ao%252Fmark%252Fx",
+                    "..%2F_o2_ao%2Fmark%2Fx",
+                ],
+            ),
+            (
+                "ai_toolsets/shared_app/slack",
+                &[
+                    "ai_toolsets%2Fshared_app%2Fslack",
+                    "AI_TOOLSETS%2fshared_app%2fslack",
+                ],
+            ),
+        ] {
+            for uri_key in uri_keys {
+                let org = setup().await;
+                // Written as system code writes it, so the node cache holds the row too.
+                kv::set(&org, system_key, Bytes::from_static(b"system"))
+                    .await
+                    .unwrap();
+                let uri = format!("/{org}/kv/{uri_key}");
+                assert_eq!(
+                    send("GET", &uri, "").await,
+                    (StatusCode::NOT_FOUND, "Not Found".into()),
+                    "{uri_key}"
+                );
+                assert!(listed(&org, "").await.is_empty(), "{uri_key}");
+                for (method, body) in [("POST", "forged"), ("DELETE", "")] {
+                    let status = send(method, &uri, body).await.0;
+                    assert_eq!(status, StatusCode::OK, "{method} {uri_key}");
+                    assert_eq!(
+                        kv::get(&org, system_key).await.unwrap(),
+                        "system",
+                        "{method} {uri_key}"
+                    );
+                    assert_eq!(
+                        stored(&org, system_key).await.as_deref(),
+                        Some(&b"system"[..]),
+                        "{method} {uri_key}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn listing_matches_the_callers_prefix_among_user_keys_only() {
         let org = setup().await;
-        let uri = format!("/{org}/kv/_o2_ao%2Fmark%2Fx");
+        // SQLite's LIKE ignores case, so `USER/shout` matches the pattern of the user prefix.
+        for system_key in ["dash/system", "sample_data", "USER/shout"] {
+            kv_store::set(&org, system_key, b"system").await.unwrap();
+        }
+        for uri_key in ["dash%2Fa", "dash%2Fb", "settings"] {
+            let uri = format!("/{org}/kv/{uri_key}");
+            assert_eq!(send("POST", &uri, "v").await.0, StatusCode::OK);
+        }
+        let all = &["dash/a", "dash/b", "settings"][..];
+        for (query, expected) in [
+            ("", all),
+            ("?prefix=", all),
+            ("?prefix=*", all),
+            ("?prefix=%25", all),
+            ("?prefix=dash", &all[..2]),
+            ("?prefix=dash%2F*", &all[..2]),
+            ("?prefix=sample", &[]),
+            ("?prefix=user%2F", &[]),
+        ] {
+            assert_eq!(listed(&org, query).await, expected, "{query}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_setting_a_key_trims_it() {
+        let org = setup().await;
+        let uri = format!("/{org}/kv/%20%09settings%20");
         assert_eq!(send("POST", &uri, "v").await.0, StatusCode::OK);
-        assert_eq!(
-            stored(&org, "_o2_ao/mark/x").await.as_deref(),
-            Some(&b"v"[..])
-        );
+        assert_eq!(send("GET", &uri, "").await.0, StatusCode::NOT_FOUND);
         assert_eq!(send("DELETE", &uri, "").await.0, StatusCode::OK);
-        assert_eq!(stored(&org, "_o2_ao/mark/x").await, None);
+        assert_eq!(kv_store::list(&org, "").await.unwrap(), ["user/settings"]);
     }
 
-    #[cfg(feature = "enterprise")]
     #[tokio::test]
-    async fn encoded_cased_and_padded_reserved_keys_are_forbidden() {
+    async fn a_key_that_does_not_fit_the_column_with_its_prefix_is_a_bad_request() {
         let org = setup().await;
-        let target = "_o2_ao/mark/x";
-        kv_store::set(&org, target, b"mark").await.unwrap();
-        for uri_key in [
-            "_o2_ao%2Fmark%2Fx",
-            "%5Fo2%5Fao%2Fmark%2Fx",
-            "%5fo2_ao%2fmark%2fx",
-            "_O2_AO%2Fmark%2Fx",
-            "%2F_o2_ao%2Fmark%2Fx",
-            "%2F%2F_o2_ao%2Fmark%2Fx",
-            "%20_o2_ao%2Fmark%2Fx%20",
-            "%09%2F%20_o2_ao%2Fmark%2Fx",
-            "_o2_ao%252Fmark%252Fx",
-            "%255Fo2_ao%25252Fmark",
-        ] {
-            let uri = format!("/{org}/kv/{uri_key}");
-            let (status, body) = send("POST", &uri, "forged").await;
-            assert_eq!(status, StatusCode::FORBIDDEN, "POST {uri_key}");
-            assert!(body.contains("reserved"), "POST {uri_key}: {body}");
-            assert_eq!(send("DELETE", &uri, "").await.0, StatusCode::FORBIDDEN);
-        }
-        assert_eq!(stored(&org, target).await.as_deref(), Some(&b"mark"[..]));
-        assert_eq!(kv_store::list(&org, "").await.unwrap(), vec![target]);
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[tokio::test]
-    async fn the_installation_s_toolset_app_keys_are_reserved() {
-        let org = setup().await;
-        let target = "ai_toolsets/shared_app/slack";
-        kv_store::set(&org, target, b"sealed").await.unwrap();
-        for uri_key in [
-            "ai_toolsets%2Fshared_app%2Fslack",
-            "AI_TOOLSETS%2fshared_apps_settings",
-        ] {
-            let uri = format!("/{org}/kv/{uri_key}");
-            assert_eq!(
-                send("POST", &uri, "forged").await.0,
-                StatusCode::FORBIDDEN,
-                "{uri_key}"
-            );
-            assert_eq!(
-                send("DELETE", &uri, "").await.0,
-                StatusCode::FORBIDDEN,
-                "{uri_key}"
-            );
-            assert_eq!(
-                send("GET", &uri, "").await.0,
-                StatusCode::FORBIDDEN,
-                "{uri_key}"
-            );
-        }
-        assert_eq!(stored(&org, target).await.as_deref(), Some(&b"sealed"[..]));
+        // Two bytes each, since the column counts characters.
+        let uri = |chars: usize| format!("/{org}/kv/{}", "%C3%A9".repeat(chars));
+        assert_eq!(
+            send("POST", &uri(252), "v").await.0,
+            StatusCode::BAD_REQUEST
+        );
+        assert!(kv_store::list(&org, "").await.unwrap().is_empty());
+        assert_eq!(send("POST", &uri(251), "v").await.0, StatusCode::OK);
+        assert_eq!(listed(&org, "").await, ["\u{e9}".repeat(251)]);
     }
 }

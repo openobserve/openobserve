@@ -24,7 +24,10 @@ use config::{
         search::Request as SearchRequest, self_reporting::usage::TRIGGERS_STREAM,
         stream::StreamType,
     },
-    utils::{sql::quote_like_pattern, time::now_micros},
+    utils::{
+        sql::quote_like_pattern,
+        time::{now_micros, validate_time_range},
+    },
 };
 #[cfg(feature = "enterprise")]
 use o2_openfga::{config::get_config as get_openfga_config, meta::mapping::OFGA_MODELS};
@@ -181,7 +184,7 @@ pub async fn get_pipeline_history(
     }
 
     // Validate time range
-    if let Err(msg) = openobserve_api_common::request::validate_time_range(start_time, end_time) {
+    if let Err(msg) = validate_time_range(start_time, end_time) {
         return MetaHttpResponse::bad_request(msg);
     }
 

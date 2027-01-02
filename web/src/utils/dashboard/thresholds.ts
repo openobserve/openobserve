@@ -18,6 +18,7 @@ import { colorToRgba, getAreaFillOpacity } from "./colorPalette";
 import { createSeriesOverrideLookup, resolveSeriesOverride } from "./seriesOverrides";
 import { chartColor, chartNumber } from "@/utils/chartTheme";
 import { escapeHtml } from "@/utils/html";
+import { tooltipValueStart } from "./tooltipRow";
 import { gt } from "@/types/i18n";
 import echartsTokens from "echarts/lib/visual/tokens.js";
 
@@ -472,8 +473,7 @@ const addTooltipCues = (
       if (value === null) continue;
       const markerAt = it.marker ? out.indexOf(it.marker, cursor) : cursor;
       if (markerAt < 0) continue;
-      // Rows read "name : value" (SQL) or "name: value" (PromQL h-bar).
-      const shown = `: ${escapeHtml(formatValue(value, key))}`;
+      const shown = tooltipValueStart(formatValue(value, key));
       const valueAt = out.indexOf(shown, markerAt);
       if (valueAt < 0) continue;
       // Rows without steps still move the cursor, or a same-coloured later row's cue lands on them.

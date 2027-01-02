@@ -19,7 +19,7 @@
 // (revalidateLogic) + a single `onDynamic` schema source + an awaited onSubmit
 // (which drives the auto Save spinner and guards double-submit).
 
-import { getCurrentScope, onScopeDispose, shallowRef } from "vue";
+import { getCurrentScope, onScopeDispose, shallowRef, toRaw } from "vue";
 import { useForm, revalidateLogic } from "@tanstack/vue-form";
 import type { DeepKeys } from "@tanstack/form-core";
 
@@ -75,6 +75,8 @@ interface LeaveTrackedForm {
  */
 export function useOForm<T extends Record<string, unknown>>(options: UseOFormOptions<T>) {
   const onLeave = options.validateOn === "leave";
+  // Zod throws when validated through a Vue proxy, then falls back to a Promise the sync validator rejects.
+  const schema = toRaw(options.schema) as any;
   const form = useForm({
     // Pass defaultValues unwidened so the form generic `T` flows into useForm and
     // the array-field helpers (pushFieldValue/removeFieldValue) resolve real
@@ -84,7 +86,7 @@ export function useOForm<T extends Record<string, unknown>>(options: UseOFormOpt
     // When a schema is supplied, validation TIMING is submit-then-change: nothing
     // runs until the first submit, then it re-validates on every change. The
     // schema lives in the single `onDynamic` source TanStack runs.
-    ...(options.schema
+    ...(schema
       ? {
           validationLogic: revalidateLogic({
             // Leave mode computes errors from the first change; fieldError.ts decides when they show.
@@ -92,8 +94,8 @@ export function useOForm<T extends Record<string, unknown>>(options: UseOFormOpt
             modeAfterSubmission: "change",
           }),
           validators: {
-            onDynamic: options.schema as any,
-            onDynamicAsync: options.schema as any,
+            onDynamic: schema,
+            onDynamicAsync: schema,
           },
         }
       : {}),

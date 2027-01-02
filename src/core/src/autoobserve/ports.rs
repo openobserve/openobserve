@@ -42,7 +42,7 @@ use o2_enterprise::enterprise::autoobserve::{
     contract::DAY_US,
     engine::MAX_HOOK_TIMEOUT,
     job::MODULE_KEY,
-    names::streams::STREAM_PRESENCE,
+    names::streams::{OUTCOMES, OUTCOMES_RETENTION_DAYS, STREAM_PRESENCE},
     ports::{
         AiPermit, AiUsagePort, ContextReadPort, DbmColumns, DbmEvent, DbmPort, DbmProbes,
         HourRecords, KvWritePort, OssSource, Ports, QueryRejected, SearchPage, SearchPort,
@@ -59,7 +59,7 @@ use serde_json::Value;
 use crate::db_monitoring::{server_vantage, views};
 
 tokio::task_local! {
-    static CLOSED_RANGES_CACHED: ();
+    static RESULT_CACHED: ();
 }
 
 /// The stream types the engine reads; the rest are internal bookkeeping.
@@ -696,10 +696,9 @@ pub fn ports() -> Ports {
     }
 }
 
-/// Runs `read` with its streamed searches of ranges that can no longer gain rows asking for the
-/// result cache.
-pub async fn with_closed_ranges_cached<F: std::future::Future>(read: F) -> F::Output {
-    CLOSED_RANGES_CACHED.scope((), read).await
+/// Runs `read` with its streamed searches using the result cache, as a dashboard's do.
+pub async fn with_result_cache<F: std::future::Future>(read: F) -> F::Output {
+    RESULT_CACHED.scope((), read).await
 }
 
 pub(crate) async fn org_streams_now(org: &str) -> Vec<(StreamType, String)> {
@@ -742,8 +741,7 @@ async fn streamed_within(
     };
     let reader = engine_reader(sql)?;
     let req = streamed_request(sql, range, size, timeout, reach);
-    let cache = cache_for(range.1, config::utils::time::now_micros());
-    let read = search_streamed(&trace_id, org, stream_type, req, reach, cache);
+    let read = search_streamed(&trace_id, org, stream_type, req, reach, cache_mode());
     let read = tokio::time::timeout(timeout, read);
     let read = match reader {
         Some(reader) => as_reader(reader, read).await,
@@ -773,10 +771,9 @@ async fn search_streamed(
     streamed_page(resp, reach)
 }
 
-/// Only a read inside [with_closed_ranges_cached] whose range ingestion can no longer add to.
-fn cache_for(end: i64, now: i64) -> CacheMode {
-    let scoped = CLOSED_RANGES_CACHED.try_with(|_| ()).is_ok();
-    if scoped && end <= now - search_service::cache::settle_micros() {
+/// The engine judges live rows, so only a read inside [with_result_cache] uses the cache.
+fn cache_mode() -> CacheMode {
+    if RESULT_CACHED.try_with(|_| ()).is_ok() {
         CacheMode::Use
     } else {
         CacheMode::Skip
@@ -883,12 +880,13 @@ fn engine_settings(stream: &str, settings: &mut StreamSettings) -> bool {
     retention || partition
 }
 
-/// The presence rollup holds a quiet stream as long as the stream watch does, past the others.
+/// The presence rollup holds a quiet stream as long as the stream watch does, and outcome
+/// history as long as the longest trust window; both outlast the other engine streams.
 fn retention_days(stream: &str) -> i64 {
-    if stream == STREAM_PRESENCE {
-        PRESENCE_RETENTION_DAYS
-    } else {
-        META_RETENTION_DAYS
+    match stream {
+        STREAM_PRESENCE => PRESENCE_RETENTION_DAYS,
+        OUTCOMES => OUTCOMES_RETENTION_DAYS,
+        _ => META_RETENTION_DAYS,
     }
 }
 
@@ -1070,21 +1068,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_a_scoped_read_of_a_closed_range_asks_for_the_result_cache() {
-        let now = 1_000 * DAY_US;
-        let closed = now - search_service::cache::settle_micros();
-        for (scoped, end, want) in [
-            (true, closed, CacheMode::Use),
-            (true, closed + 1, CacheMode::Skip),
-            (false, closed, CacheMode::Skip),
-        ] {
-            let got = if scoped {
-                with_closed_ranges_cached(async { cache_for(end, now) }).await
-            } else {
-                cache_for(end, now)
-            };
-            assert_eq!(got, want, "scoped {scoped}, end {end}");
-        }
+    async fn only_a_scoped_read_asks_for_the_result_cache() {
+        assert_eq!(cache_mode(), CacheMode::Skip);
+        let scoped = with_result_cache(async { cache_mode() }).await;
+        assert_eq!(scoped, CacheMode::Use);
     }
 
     #[test]
@@ -1097,6 +1084,9 @@ mod tests {
             vec![StreamPartition::new_hash("org_id", ORG_BUCKETS)]
         );
         assert!(!engine_settings("_o2_autoobserve_x", &mut unset));
+        let mut outcomes = StreamSettings::default();
+        assert!(engine_settings(OUTCOMES, &mut outcomes));
+        assert_eq!(outcomes.data_retention, 180);
         let operator = vec![StreamPartition::new("cluster")];
         let mut chosen = StreamSettings {
             data_retention: 400,

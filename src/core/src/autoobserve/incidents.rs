@@ -25,12 +25,13 @@ use config::{
             rca_runs::{AutoRunOpts, RunSummaryFields, RunTrigger},
         },
         audit::audit_ctx,
-        oncall::{ResolutionCause, Response, SubjectType},
+        oncall::{PageContact, ResolutionCause, Response, ResponseEvent, SubjectType},
+        stream::StreamType,
     },
     utils::time::now_micros,
 };
 use infra::table::{
-    alert_incidents::CaseFilter,
+    alert_incidents::{CaseFilter, HealCursor, HealFiring, HealScope, firings_to_heal},
     entity::{alert_incident_alerts, alert_incidents},
     oncall_ownership::Landing,
     oncall_responses::TeamPage,
@@ -41,9 +42,9 @@ use o2_enterprise::enterprise::{
         INTERVAL_SECS,
         api::{Deps, Page},
         context::{
-            self, COHORT_NAMES_SHOWN, CohortStreams, IssueContext, IssueIncident, IssueRef,
-            SpentPage, ViewerResolver, for_issues, issue_by_finding, issue_by_id, issue_for,
-            issues_by_finding, issues_for,
+            self, COHORT_NAMES_SHOWN, CohortStreams, CoveringPage, IssueContext, IssueIncident,
+            IssueRef, SpentPage, ViewerResolver, for_issues, issue_by_finding, issue_by_id,
+            issue_for, issues_by_finding, issues_for,
         },
         contract::ActionRequest,
         decisions::{Action, Change, DecisionView},
@@ -54,7 +55,13 @@ use o2_enterprise::enterprise::{
         },
         paging_enabled_for,
         plugins::stream::{PageSubject, cohort_title, finding_id, page_subject},
-        ports::{ActionRefused, InvestigationPort, Recovery, ResolveOutcome},
+        ports::{ActionRefused, InvestigationPort, Recovery, ResolveOutcome, SearchPort},
+        severity::{PageReason, PageRecord, Raise, RaiseState, StopFacts, page_records},
+        stream_series,
+        stream_silence::{
+            BIT_US, PRESENCE_RETENTION_DAYS, StreamLedger, USAGE_LAG_US, WIDTHS_US, bit_floor,
+            day_floor,
+        },
     },
     oncall::routing::RoutingSnapshot,
     slack::insights::copy::reason_word,
@@ -66,8 +73,8 @@ use super::ports::SearchAdapter;
 use crate::alerts::incidents::{
     AutoStart, BudgetedPage, FINDING_KIND_DIMENSION, FINDING_STREAM_NAME_DIMENSION,
     FINDING_STREAM_TYPE_DIMENSION, FindingIncident, autoobserve_page_team, budgeted_pages,
-    finding_dimensions, incidents_enabled, open_finding_incident, resolve_finding_firing,
-    start_automatic_rca,
+    finding_dimensions, heal_finding_firing, incident_page_url, incidents_enabled,
+    open_finding_incident, resolve_finding_firing, start_automatic_rca,
 };
 
 /// Prefixes every finding's trigger id, so it can never equal an alert's id in `alert_id`.
@@ -79,12 +86,39 @@ pub const PAGE_PENDING_US: i64 = 2 * INTERVAL_SECS * 1_000_000;
 const UNROUTED_SCANNED: u64 = 500;
 const KEPT_OPEN: &str = "This incident stays open because someone acknowledged or was assigned it; \
                          resolve it when you are done.";
+const HOUR_US: i64 = 3_600_000_000;
+const DAY_US: i64 = 24 * HOUR_US;
+/// The engine keeps an open silence 60 days, so resolved incidents that alerted since then heal.
+const HEAL_RESOLVED_WITHIN_US: i64 = 60 * DAY_US;
+/// Most incidents, and most firings, of each scope one heal pass takes; the next takes the ones
+/// after.
+const HEAL_BATCH: u64 = 500;
+/// Judging widths in a row that make a stream back when all hold rows, and stopped when none does.
+const HEAL_HOLD_WIDTHS: i64 = 3;
+/// The stored rows' newest time may trail this far: a file's push and a stats refresh.
+const HEAL_STATS_LAG_US: i64 = 2 * HOUR_US;
+/// How far before its onset a stream may have last sent: a stop found after a quiet weekend.
+const HEAL_SEEN_BEFORE_US: i64 = 3 * DAY_US;
+/// Where the next heal pass resumes; a restart begins again at the oldest incidents.
+static HEAL_CURSORS: std::sync::Mutex<HealCursors> = std::sync::Mutex::new(HealCursors {
+    open: None,
+    closed: None,
+});
 
 /// A finding's decision kind, the key its issue is read by and its onset: a stream finding's entity
 /// id, or a service finding's own id (`SERVICE_ERRORS` rows are looked up by finding id).
 type IssueKey = (String, String, i64);
 /// One member's issue lookup: its incident's index and its key.
 type MemberIssue = (usize, IssueKey);
+/// A firing whose stored rows are recent, with its stream as (type, name).
+type Waiting = (HealFiring, (String, String));
+
+/// Where a heal pass resumes in the open and in the resolved incidents; None starts over.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct HealCursors {
+    pub(crate) open: Option<HealCursor>,
+    pub(crate) closed: Option<HealCursor>,
+}
 
 /// P6 over main's incident path: the incident's own automatic analysis is the investigation.
 pub struct IncidentInvestigation;
@@ -205,6 +239,29 @@ pub struct PageView {
     pub outcome: PageOutcome,
     pub team_id: Option<String>,
     pub team_name: Option<String>,
+    /// What was decided, omitted for one that opened before decisions were saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub severity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<PageReason>,
+    /// How many stopped streams the reason counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub streams: Option<u32>,
+    /// How the team was contacted; set only when it paged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contact: Option<PageContact>,
+    /// What raising the page did; set only when it was raised.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raise: Option<Raise>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub covered_by: Option<CoveringIncident>,
+}
+
+/// The incident whose page already told the team about the same stops.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoveringIncident {
+    pub incident_id: String,
+    pub title: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -219,6 +276,10 @@ pub enum PageOutcome {
     Pending,
     /// The org's page budget was spent, so it opened and was analysed but paged nobody.
     Budgeted,
+    /// Its team was already paged for the same stops by another incident.
+    Covered,
+    /// The team has it, but its policy contacts nobody at this severity.
+    NoSteps,
 }
 
 /// Kind and stream are null when the incident's group values cannot be read.
@@ -301,6 +362,11 @@ impl RespondedAs {
 struct PageReads<'a> {
     org: &'a str,
     records: HashMap<String, Response>,
+    decided: HashMap<String, PageRecord>,
+    /// The timelines of the raised pages, by record id.
+    timelines: HashMap<String, Vec<ResponseEvent>>,
+    /// The titles of the incidents whose pages cover others, by incident id.
+    covering: HashMap<String, String>,
     budgeted: HashMap<String, BudgetedPage>,
     spent: SpentReads,
     unrouted: HashSet<String>,
@@ -326,11 +392,30 @@ impl<'a> PageReads<'a> {
         let records =
             infra::table::oncall_responses::latest_for_sources(org, SubjectType::Incident, &ids)
                 .await?;
+        let decided = page_records(org, &ids).await?;
+        let raised: Vec<String> = records
+            .iter()
+            .filter(|(id, _)| decided.get(*id).is_some_and(|d| d.raised_at.is_some()))
+            .map(|(_, r)| r.id.clone())
+            .collect();
+        let timelines = infra::table::oncall_responses::list_timelines(&raised).await?;
+        let covering: Vec<String> = decided
+            .values()
+            .filter_map(|d| d.covered_by.clone())
+            .collect();
+        let covering = infra::table::alert_incidents::get_many_rw(org, &covering)
+            .await?
+            .into_iter()
+            .map(|(id, i)| (id, i.title.unwrap_or_default()))
+            .collect();
         let budgeted = budgeted_pages(org, &ids).await?;
         let spent = SpentReads::load(org, &budgeted).await?;
         Ok(Self {
             org,
             records,
+            decided,
+            timelines,
+            covering,
             budgeted,
             spent,
             unrouted,
@@ -420,6 +505,15 @@ pub fn finding_incident(s: &PageSubject, org: &str, records: &[ServiceRecord]) -
         streams,
         cohort: true,
         dims,
+        facts: StopFacts {
+            peers: s
+                .facts
+                .peers
+                .iter()
+                .map(|(id, at)| (format!("{SUBJECT_PREFIX}{id}"), *at))
+                .collect(),
+            ..s.facts.clone()
+        },
     }
 }
 
@@ -466,7 +560,7 @@ pub async fn list_with(
     now: i64,
 ) -> Result<AutoObserveIncidents, anyhow::Error> {
     let kind = AlertKind::AutoObserve.as_str();
-    let (rows, has_more) = infra::table::alert_incidents::list_by_alert_kind(
+    let (mut rows, has_more) = infra::table::alert_incidents::list_by_alert_kind(
         org,
         kind,
         only,
@@ -474,6 +568,7 @@ pub async fn list_with(
         u64::try_from(page.offset)?,
     )
     .await?;
+    crate::alerts::incidents::fill_run_failures(rows.iter_mut().map(|(i, _)| i)).await;
     let names = stream_names(org).await;
     let mut items: Vec<AutoObserveIncident> = rows
         .iter()
@@ -706,6 +801,17 @@ pub fn recovery_of(org: &str, issue: &IssueRef, items: &[AutoObserveIncident]) -
     }
 }
 
+/// Resolves silent members whose stream sends again, which the engine's cursor can miss (F1).
+/// A resolve is safe to repeat, so scheduler nodes running it together agree.
+pub async fn heal_sending_members(now: i64) -> anyhow::Result<usize> {
+    let mut cursors = HEAL_CURSORS.lock().map(|c| c.clone()).unwrap_or_default();
+    let healed = heal_pass(now, HEAL_BATCH, &SearchAdapter, &mut cursors, heal_resolve).await;
+    if let Ok(mut saved) = HEAL_CURSORS.lock() {
+        *saved = cursors;
+    }
+    healed
+}
+
 /// `kind` is the incident's finding kind: a service finding recovers when its errors settle.
 pub(crate) fn kept_open_line(back_us: i64, kind: Option<&str>) -> String {
     let back = match kind {
@@ -716,6 +822,45 @@ pub(crate) fn kept_open_line(back_us: i64, kind: Option<&str>) -> String {
         Some(at) => format!("{back} since {} UTC. {KEPT_OPEN}", at.format("%H:%M")),
         None => format!("{back}. {KEPT_OPEN}"),
     }
+}
+
+/// One pass of [heal_sending_members]: at most `limit` firings of each scope from where `cursors`
+/// left off, which then point past them.
+pub(crate) async fn heal_pass<F, Fut>(
+    now: i64,
+    limit: u64,
+    search: &dyn SearchPort,
+    cursors: &mut HealCursors,
+    resolve: F,
+) -> anyhow::Result<usize>
+where
+    F: Fn(HealFiring, i64) -> Fut,
+    Fut: Future<Output = anyhow::Result<ResolveOutcome>>,
+{
+    let kind = AlertKind::AutoObserve.as_str();
+    let since = HealScope::ResolvedSince(now - HEAL_RESOLVED_WITHIN_US);
+    let mut healed = 0;
+    for (scope, at) in [
+        (HealScope::Open, &mut cursors.open),
+        (since, &mut cursors.closed),
+    ] {
+        let (firings, next) = firings_to_heal(kind, scope, at.clone(), limit).await?;
+        *at = next;
+        healed += heal_firings(now, search, firings, &resolve).await;
+    }
+    Ok(healed)
+}
+
+/// The production resolve of [heal_pass].
+pub(crate) async fn heal_resolve(f: HealFiring, back: i64) -> anyhow::Result<ResolveOutcome> {
+    heal_finding_firing(
+        &f.org_id,
+        &f.incident_id,
+        &f.alert_id,
+        f.alert_fired_at,
+        back,
+    )
+    .await
 }
 
 /// A link's finding id and the onset it fired at, the pair its issue is read by.
@@ -787,8 +932,11 @@ fn issue_incident(
     item: &AutoObserveIncident,
     page: &PageView,
     record: Option<&Response>,
+    decided: Option<PageRecord>,
     budget_spent_by: Option<SpentPage>,
 ) -> IssueIncident {
+    let cfg = config::get_config();
+    let (web_url, base_uri) = (&cfg.common.web_url, &cfg.common.base_uri);
     let members = &item.members;
     let cohort = (members.len() >= 2).then(|| CohortStreams {
         streams: u32::try_from(members.len()).unwrap_or(u32::MAX),
@@ -803,19 +951,29 @@ fn issue_incident(
         status: item.incident.status.clone(),
         paged: page.outcome == PageOutcome::Paged,
         page_failed: page.outcome == PageOutcome::Failed,
+        page_pending: page.outcome == PageOutcome::Pending,
         response_id: record.map(|r| r.id.clone()),
         team_name: page.team_name.clone(),
         acked_by: record.and_then(|r| r.acked_by.clone()),
         acked_at: record.and_then(|r| r.acked_at),
-        page_url: record.map(|r| {
-            let cfg = config::get_config();
-            page_url(&cfg.common.web_url, &cfg.common.base_uri, org, &r.id)
-        }),
+        page_url: record.map(|r| page_url(web_url, base_uri, org, &r.id)),
         cohort,
         budget_spent_by,
         paged_at: record
             .filter(|_| page.outcome == PageOutcome::Paged)
-            .map(|r| r.opened_at),
+            .and_then(|r| match page.raise {
+                Some(raise) => (raise.state == RaiseState::Sent).then_some(raise.at),
+                None => Some(r.opened_at),
+            }),
+        decided: decided.map(|d| PageRecord {
+            contact: page.contact.or(d.contact),
+            ..d
+        }),
+        raise: page.raise,
+        covered_by: page.covered_by.as_ref().map(|by| CoveringPage {
+            title: by.title.clone(),
+            incident_url: incident_page_url(web_url, base_uri, org, &by.incident_id),
+        }),
     }
 }
 
@@ -965,7 +1123,8 @@ async fn page_of(
         Some(budgeted) => spent_page(reads.org, budgeted, &reads.spent).await?,
         None => None,
     };
-    let incident = issue_incident(reads.org, item, &page, record, spent);
+    let decided = reads.decided.get(&item.incident.id).cloned();
+    let incident = issue_incident(reads.org, item, &page, record, decided, spent);
     Ok((page, incident))
 }
 
@@ -976,22 +1135,68 @@ async fn page_view(
     reads: &PageReads<'_>,
 ) -> anyhow::Result<PageView> {
     let (org, id) = (reads.org, &item.incident.id);
-    if let Some(team) = record.and_then(|r| r.team_id.clone()) {
-        let team_name = infra::table::oncall_teams::get_cached(org, &team)
+    let decided = reads.decided.get(id);
+    let mut view = PageView {
+        outcome: PageOutcome::Pending,
+        team_id: None,
+        team_name: None,
+        severity: decided.map(|d| d.severity.to_string()),
+        reason: decided.map(|d| d.reason),
+        streams: decided
+            .filter(|d| d.reason != PageReason::ServiceErrors)
+            .map(|d| d.streams),
+        contact: None,
+        raise: None,
+        covered_by: None,
+    };
+    let cover = decided.and_then(|d| d.covered_by.clone().zip(d.team_id.clone()));
+    let paged = record.and_then(|r| Some((r, r.team_id.clone()?)));
+    if let Some((incident_id, team)) = cover {
+        view.outcome = PageOutcome::Covered;
+        view.covered_by = Some(CoveringIncident {
+            title: reads
+                .covering
+                .get(&incident_id)
+                .cloned()
+                .unwrap_or_default(),
+            incident_id,
+        });
+        view.team_id = Some(team);
+    } else if let Some((record, team)) = paged {
+        let timeline = reads
+            .timelines
+            .get(&record.id)
+            .map_or(&[][..], Vec::as_slice);
+        let raise = decided.and_then(|d| d.raise_on(record, timeline, reads.now));
+        let contact = match raise {
+            // The policy was read before this page went out, so an un-acknowledged one rang anew.
+            Some((_, true)) => Some(PageContact::Paged),
+            _ => decided.and_then(|d| d.contact_for(&team)),
+        };
+        let raise = raise.map(|(raise, _)| raise);
+        let heard = [RaiseState::Sent, RaiseState::Acknowledged];
+        view.outcome = match contact {
+            Some(PageContact::NoSteps) if !raise.is_some_and(|r| heard.contains(&r.state)) => {
+                PageOutcome::NoSteps
+            }
+            _ => PageOutcome::Paged,
+        };
+        view.raise = raise.filter(|_| view.outcome == PageOutcome::Paged);
+        view.contact = contact.filter(|c| *c != PageContact::NoSteps);
+        view.team_id = Some(team);
+    }
+    if let Some(team) = &view.team_id {
+        view.team_name = infra::table::oncall_teams::get_cached(org, team)
             .await?
             .map(|t| t.name);
-        return Ok(PageView {
-            outcome: PageOutcome::Paged,
-            team_id: Some(team),
-            team_name,
-        });
+        return Ok(view);
     }
     // Paging ran when it opened, so a team added later never makes it pending or failed.
     let staffed = reads
         .staffed_since
         .is_some_and(|at| at <= item.incident.created_at);
     // A teamless record is how on-call keeps a page nobody owns: it woke no one.
-    let outcome = if budgeted {
+    view.outcome = if budgeted {
         PageOutcome::Budgeted
     } else if !staffed || record.is_some() || reads.unrouted.contains(id) {
         PageOutcome::Unrouted
@@ -1009,11 +1214,7 @@ async fn page_view(
     } else {
         PageOutcome::Failed
     };
-    Ok(PageView {
-        outcome,
-        team_id: None,
-        team_name: None,
-    })
+    Ok(view)
 }
 
 /// The page that used the budget; None once on-call no longer has its record.
@@ -1178,6 +1379,173 @@ async fn stream_names(org: &str) -> HashMap<String, (String, String)> {
     names
 }
 
+/// Resolves the firings whose stream is back; an org whose ledger cannot be read keeps its own.
+async fn heal_firings<F, Fut>(
+    now: i64,
+    search: &dyn SearchPort,
+    firings: Vec<HealFiring>,
+    resolve: &F,
+) -> usize
+where
+    F: Fn(HealFiring, i64) -> Fut,
+    Fut: Future<Output = anyhow::Result<ResolveOutcome>>,
+{
+    let mut by_org: HashMap<String, Vec<HealFiring>> = HashMap::new();
+    for f in firings {
+        by_org.entry(f.org_id.clone()).or_default().push(f);
+    }
+    let mut healed = 0;
+    for (org, firings) in by_org {
+        let streams = silence_streams(&org).await;
+        let (mut due, mut waiting) = (Vec::new(), Vec::<Waiting>::new());
+        let mut resent = HashSet::new();
+        for f in firings {
+            let id = f.alert_id.strip_prefix(SUBJECT_PREFIX);
+            let Some((stream_type, name)) = id.and_then(|id| streams.get(id)) else {
+                continue;
+            };
+            // A link written by a heal cut short leaves its incident open: resent once a pass.
+            if let Some(back) = f.resolved_at {
+                if resent.insert(f.incident_id.clone()) {
+                    due.push((f, back));
+                }
+                continue;
+            }
+            let stats = infra::cache::stats::get_stream_stats(&org, name, *stream_type);
+            // An older onset has outlived the ledger's history, so its return can't be dated.
+            let dated = f.alert_fired_at >= now - PRESENCE_RETENTION_DAYS * DAY_US;
+            if dated && stats.doc_time_max >= now - HEAL_STATS_LAG_US {
+                waiting.push((f, (stream_type.to_string(), name.clone())));
+            }
+        }
+        match returns_of(search, &org, &waiting, now).await {
+            Ok(backs) => due.extend(
+                waiting
+                    .into_iter()
+                    .zip(backs)
+                    .filter_map(|((f, _), back)| Some((f, back?))),
+            ),
+            Err(e) => log::warn!("[autoobserve] {org}: returns unread, its members wait: {e}"),
+        }
+        for (f, back) in due {
+            healed += usize::from(finish_heal(resolve, f, back).await);
+        }
+    }
+    healed
+}
+
+/// When each member's stream came back, from the engine's ledger, which counts rows by when they
+/// were ingested: a row's own date never moves it. None while in doubt.
+async fn returns_of(
+    search: &dyn SearchPort,
+    org: &str,
+    waiting: &[Waiting],
+    now: i64,
+) -> anyhow::Result<Vec<Option<i64>>> {
+    let end = bit_floor(now - USAGE_LAG_US);
+    let entity = |(t, n): &(String, String)| format!("{t}/{n}");
+    let (cluster, until) = (config::get_cluster_name(), day_floor(end) + DAY_US);
+    let mut members: Vec<&Waiting> = waiting.iter().collect();
+    // The last hours are a cheap read that rules out most streams before a whole outage is read.
+    let mut from = end - HEAL_HOLD_WIDTHS * judge_width();
+    let mut ledger = None;
+    for whole in [false, true] {
+        let Some(oldest) = members.iter().map(|(f, _)| f.alert_fired_at).min() else {
+            return Ok(vec![None; waiting.len()]);
+        };
+        if whole {
+            from = oldest - HEAL_SEEN_BEFORE_US;
+        }
+        let ids: BTreeSet<(String, String)> = members.iter().map(|(_, id)| id.clone()).collect();
+        let ids: Vec<(String, String)> = ids.into_iter().collect();
+        let days = (day_floor(from), until);
+        let read = stream_series::load(search, (org, &cluster), &ids, days, now).await?;
+        members.retain(|(_, id)| {
+            let stream = read.ledger.stream(&entity(id));
+            stream.is_some_and(|l| flows(l, end - HEAL_HOLD_WIDTHS * judge_width()))
+        });
+        ledger = Some(read.ledger);
+    }
+    let returned = |(f, id): &Waiting| {
+        let l = ledger.as_ref()?.stream(&entity(id))?;
+        returned_at(l, f.alert_fired_at, now)
+    };
+    Ok(waiting.iter().map(returned).collect())
+}
+
+/// Whether every judging width of the hold from `at` had rows ingested.
+fn flows(l: &StreamLedger, at: i64) -> bool {
+    let width = judge_width();
+    (0..HEAL_HOLD_WIDTHS).all(|i| l.any_in(at + i * width, at + (i + 1) * width))
+}
+
+fn judge_width() -> i64 {
+    WIDTHS_US.into_iter().max().unwrap_or(HOUR_US)
+}
+
+/// When the rows a stream now sends without a stop began; None unless they alone can have made its
+/// newest rows recent.
+fn returned_at(l: &StreamLedger, onset: i64, now: i64) -> Option<i64> {
+    let (end, hold) = (
+        bit_floor(now - USAGE_LAG_US),
+        HEAL_HOLD_WIDTHS * judge_width(),
+    );
+    // Without rows before the onset its history has expired, and rows right after it mean the stop
+    // was seen in another region: neither ledger can date this return.
+    let stopped =
+        l.any_in(onset - HEAL_SEEN_BEFORE_US, onset) && !l.any_in(onset, onset + 2 * BIT_US);
+    if !stopped || !flows(l, end - hold) {
+        return None;
+    }
+    let (mut back, mut quiet_from) = (None, onset);
+    for bit in l.present(onset, end, BIT_US) {
+        if back.is_none() || bit - quiet_from >= hold {
+            back = Some(bit);
+        }
+        quiet_from = bit + BIT_US;
+    }
+    // Ingestion refuses rows dated further ahead, so none stored before this is dated recently.
+    let ahead = config::get_config().limit.ingest_allowed_in_future_micro;
+    let reaches = bit_floor(now - HEAL_STATS_LAG_US - ahead);
+    back.filter(|back| !l.any_in(reaches, *back))
+}
+
+/// Resolves one heal; a failed one is found again next pass, by its open link or open incident.
+/// A resend heals only by closing the incident: its link was already written.
+async fn finish_heal<F, Fut>(resolve: &F, f: HealFiring, back: i64) -> bool
+where
+    F: Fn(HealFiring, i64) -> Fut,
+    Fut: Future<Output = anyhow::Result<ResolveOutcome>>,
+{
+    let (org, alert_id, resend) = (
+        f.org_id.clone(),
+        f.alert_id.clone(),
+        f.resolved_at.is_some(),
+    );
+    match resolve(f, back).await {
+        Ok(ResolveOutcome::Resolved) => true,
+        Ok(ResolveOutcome::Kept) => !resend,
+        Ok(ResolveOutcome::NotFound) => false,
+        Err(e) => {
+            log::warn!("[autoobserve] {org}: healing {alert_id} failed, retried next pass: {e}");
+            false
+        }
+    }
+}
+
+/// Each of the org's streams by its silence finding's id, the trigger id without its prefix.
+async fn silence_streams(org: &str) -> HashMap<String, (StreamType, String)> {
+    let streams = crate::autoobserve::ports::org_streams_now(org).await;
+    streams
+        .into_iter()
+        .map(|(stream_type, name)| {
+            let entity = format!("{stream_type}/{name}");
+            let id = finding_id(org, decision_kinds::STREAM_SILENCE, &entity);
+            (id, (stream_type, name))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use o2_enterprise::enterprise::autoobserve::{
@@ -1234,6 +1602,9 @@ mod tests {
             security_case: false,
             historical: false,
             last_detection_at: None,
+            verdict: None,
+            resolved_by: None,
+            triaged_at: None,
         }
     }
 
@@ -1294,6 +1665,11 @@ mod tests {
         let peer = |n: &str| ("logs".to_string(), n.to_string());
         let s = PageSubject {
             cohort: vec![peer("cart"), peer("payments")],
+            facts: StopFacts {
+                org_watched: 4,
+                peers: vec![("far-stop".to_string(), 7)],
+                ..StopFacts::default()
+            },
             ..subject()
         };
         let f = finding_incident(&s, "demo-org", &records);
@@ -1316,6 +1692,12 @@ mod tests {
             page_title(decision_kinds::STREAM_SILENCE, "logs", "checkout")
         );
         assert_eq!(f.triggered_at, s.signal_at);
+        assert_eq!(f.facts.org_watched, 4);
+        assert_eq!(
+            f.facts.peers,
+            [("autoobserve:far-stop".to_string(), 7)],
+            "named as its own incident's link names it, so one stop never counts twice"
+        );
         assert_eq!(
             f.dimensions,
             finding_dimensions("stream_silence", "logs", "checkout", None)

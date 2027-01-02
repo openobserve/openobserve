@@ -23,25 +23,19 @@
 
 #[cfg(feature = "enterprise")]
 use {
-    crate::{
-        db::agent_signals::{OFFSET_KEY, get_offset, set_offset},
-        traces::service_graph::{
-            discover_trace_streams, run_graph_search,
-            v4::{
-                MAX_BACKLOG_MICROS, MAX_WINDOWS_PER_TICK,
-                schedule::{
-                    ClaimDecision, claim_decision, initial_offset, node_alive, window_ends,
-                },
-                sql::build_q0,
-            },
+    crate::traces::service_graph::{
+        discover_trace_streams, run_graph_search,
+        v4::{
+            MAX_BACKLOG_MICROS, MAX_WINDOWS_PER_TICK,
+            schedule::{initial_offset, window_ends},
+            sql::build_q0,
         },
     },
     config::{
-        cluster::LOCAL_NODE,
         meta::stream::StreamType,
         utils::time::{SECOND_MICRO_SECS, now_micros},
     },
-    infra::dist_lock,
+    infra::cluster::job_owner,
     o2_enterprise::enterprise::{
         agent_signals::{
             build_cost_sql, build_failure_sql, build_loop_ratio_sql, map_cost_hits,
@@ -53,6 +47,9 @@ use {
 
 use crate::traces::service_graph::v4::sql::{AgentForm, Columns, Q0Row, agent_form};
 
+#[cfg(feature = "enterprise")]
+const OFFSET_KEY: &str = "/agent_signals/offset";
+
 /// Which passes one stream-window runs, and the ancestor form of R1 and R2.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PassPlan {
@@ -63,14 +60,8 @@ pub struct PassPlan {
 /// Scheduler tick: one global offset held by a single node, one window per processing interval.
 #[cfg(feature = "enterprise")]
 pub async fn process_agent_signals() -> Result<(), anyhow::Error> {
-    let (offset, node) = get_offset().await?;
-    let offset = match claim_decision(&node, &LOCAL_NODE.uuid, node_alive(&node).await) {
-        ClaimDecision::Skip => return Ok(()),
-        ClaimDecision::Owned => offset,
-        ClaimDecision::Claim => match claim_offset().await? {
-            Some(offset) => offset,
-            None => return Ok(()),
-        },
+    let Some((offset, _)) = job_owner::take_ownership(OFFSET_KEY).await? else {
+        return Ok(());
     };
 
     let interval =
@@ -82,7 +73,7 @@ pub async fn process_agent_signals() -> Result<(), anyhow::Error> {
     }
     // a zero offset re-aligns to the horizon every tick unless the aligned value is stored
     if planned != offset {
-        set_offset(planned, &LOCAL_NODE.uuid).await?;
+        job_owner::update_offset(OFFSET_KEY, offset, planned).await?;
     }
     let ends = window_ends(planned, horizon, interval, MAX_WINDOWS_PER_TICK);
     let Some(&last_end) = ends.last() else {
@@ -110,7 +101,7 @@ pub async fn process_agent_signals() -> Result<(), anyhow::Error> {
                 log::error!("[AgentSignals] Failed for stream {org_id}/{stream_name}: {e}");
             }
         }
-        set_offset(end, &LOCAL_NODE.uuid).await?;
+        job_owner::update_offset(OFFSET_KEY, start, end).await?;
     }
     Ok(())
 }
@@ -130,27 +121,6 @@ pub fn pass_plan(cols: &Columns, q0: Option<Q0Row>) -> PassPlan {
             loop_ratio: true,
         },
     }
-}
-
-/// The pre-lock read may be stale, so ownership is decided again on a re-read under the lock.
-#[cfg(feature = "enterprise")]
-async fn claim_offset() -> Result<Option<i64>, anyhow::Error> {
-    let locker = dist_lock::lock(OFFSET_KEY, 0).await?;
-    let claimed = claim_locked().await;
-    if let Err(e) = dist_lock::unlock(&locker).await {
-        log::warn!("[AgentSignals] claim unlock failed: {e}");
-    }
-    claimed
-}
-
-#[cfg(feature = "enterprise")]
-async fn claim_locked() -> Result<Option<i64>, anyhow::Error> {
-    let (offset, node) = get_offset().await?;
-    if claim_decision(&node, &LOCAL_NODE.uuid, node_alive(&node).await) == ClaimDecision::Skip {
-        return Ok(None);
-    }
-    set_offset(offset, &LOCAL_NODE.uuid).await?;
-    Ok(Some(offset))
 }
 
 /// Run the three bounded passes for one stream+window and self-ingest the results.

@@ -16,12 +16,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <OPageLayout
-    :title="t('alert_sources.header')"
-    :subtitle="t('alert_sources.subtitle')"
+    :title="t('alerts.header')"
+    :subtitle="t('alerts.subtitle')"
     title-data-test="alert-sources-list-title"
-    icon="webhook"
+    icon="shield-alert-outline"
+    tabs-below
     bleed
   >
+    <template #header-tabs>
+      <AlertSectionTabs />
+    </template>
+
     <template #actions>
       <OButton variant="primary" size="sm" data-test="alert-sources-add-btn" @click="openAddDrawer">
         {{ t("alert_sources.add") }}
@@ -223,7 +228,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @click="confirmRotate(row.integration)"
               />
               <OButton
-                :variant="row.integration.enabled ? 'ghost-destructive' : 'ghost-success'"
+                :variant="row.integration.enabled ? 'ghost' : 'ghost-success'"
                 size="icon-xs-sq"
                 :icon-left="row.integration.enabled ? 'pause' : 'play-arrow'"
                 class="max-md:hidden"
@@ -266,6 +271,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @select="openEditFor(row.integration)"
                 >
                   <span>{{ t("alert_sources.edit") }}</span>
+                </ODropdownItem>
+                <ODropdownItem
+                  v-if="row.integration.token"
+                  icon-left="content-copy"
+                  class="md:hidden"
+                  :data-test="`alert-sources-copy-${row.integration.id}-menu`"
+                  @select="copyUrlFor(row.integration)"
+                >
+                  <span>{{ t("alert_sources.copyUrl") }}</span>
+                </ODropdownItem>
+                <ODropdownItem
+                  v-if="row.integration.token"
+                  icon-left="key"
+                  class="md:hidden"
+                  :data-test="`alert-sources-copy-token-${row.integration.id}-menu`"
+                  @select="copyTokenFor(row.integration)"
+                >
+                  <span>{{ t("alert_sources.copyToken") }}</span>
                 </ODropdownItem>
                 <ODropdownItem
                   icon-left="autorenew"
@@ -341,8 +364,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts">
 import { alertSourcesQuery } from "@/services/alert_sources.queries";
 import { queryClient } from "@/composables/query/queryClient";
-import { defineComponent, getCurrentInstance } from "vue";
+import { defineComponent, getCurrentInstance, onMounted } from "vue";
+import { useRouter } from "vue-router";
 import { useStore } from "vuex";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import { useI18nTyped } from "@/types/i18n";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -357,6 +382,7 @@ import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import AddExternalAlertSource from "./AddExternalAlertSource.vue";
+import AlertSectionTabs from "./AlertSectionTabs.vue";
 import alertSources from "@/services/alert_sources";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { focusSearchInput, isInputFocused } from "@/utils/keyboardShortcuts";
@@ -395,6 +421,7 @@ interface SourceTableRow {
 export default defineComponent({
   name: "ExternalAlertSourcesList",
   components: {
+    AlertSectionTabs,
     OPageLayout,
     OButton,
     ORefreshButton,
@@ -435,6 +462,19 @@ export default defineComponent({
         handler: () => focusSearchInput("alert-sources-search-input"),
       },
     ]);
+
+    // Registered once mounted: the page's data does not exist yet while setup runs.
+    const router = useRouter();
+    onMounted(() =>
+      watchPaletteAdd(
+        router,
+        () => router?.currentRoute.value.query ?? {},
+        () => {
+          if (!vm().showAddDrawer) vm().openAddDrawer();
+        },
+        { routeName: () => router?.currentRoute.value.name },
+      ),
+    );
 
     return { store, t };
   },

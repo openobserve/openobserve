@@ -71,6 +71,14 @@ describe("CheckEnvironments", () => {
     vi.clearAllMocks();
   });
 
+  it("names the tab where environments are created when there are none", async () => {
+    wrapper = mountCard(checkWith([]));
+    await flushPromises();
+    expect(wrapper.find(sel("-empty")).text()).toContain(
+      `Synthetics → ${i18n.global.t("synthetics.tabs.variables")}.`,
+    );
+  });
+
   it("does not offer the global environment, which already applies to every run", async () => {
     listEnvironmentsMock.mockResolvedValueOnce({
       data: [{ ...env("g", "global"), is_global: true }, env("e1", "staging")],

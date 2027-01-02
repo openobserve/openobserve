@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it } from "vitest";
+import { tooltipText } from "@/test/unit/helpers/tooltipText";
 import { convertMultiSQLData } from "./convertSQLData";
 import { convertPromQLData } from "./convertPromQLData";
 import { applyLineAreaThresholds, echartsPaletteColor } from "./thresholds";
@@ -195,8 +196,8 @@ describe("SQL line/area", () => {
       value: [new Date(0), v],
     });
     const html = options.tooltip.formatter([point("api", 1200, 0), point("web", 300, 1)]);
-    expect(html).toContain("api : 1s · over 1s");
-    expect(html).toContain("web : 300ms");
+    expect(tooltipText(html)).toContain("api : 1s · over 1s");
+    expect(tooltipText(html)).toContain("web : 300ms");
     expect(options.yAxis.max({ min: 0, max: 400 })).toBeGreaterThan(1000);
   });
 
@@ -411,8 +412,8 @@ describe("PromQL", () => {
       value: [0, v],
     });
     const html = options.tooltip.formatter([point("api", "1200", 0), point("web", "900", 1)]);
-    expect(html).toContain("api : 1s · over 1s");
-    expect(html).toContain("web : 900ms · over 500ms");
+    expect(tooltipText(html)).toContain("api : 1s · over 1s");
+    expect(tooltipText(html)).toContain("web : 900ms · over 500ms");
   });
 
   it("metric: step colour, mapping wins, background below", async () => {
@@ -560,7 +561,7 @@ describe("bar, h-bar and scatter", () => {
     const html = options.tooltip.formatter([
       { seriesName: "Latency", name: "api", marker: "<i></i>", value: 1200, data: 1200 },
     ]);
-    expect(html).toContain("Latency : 1s · over 1s");
+    expect(tooltipText(html)).toContain("Latency : 1s · over 1s");
   });
 
   it("SQL h-bar: colours on the x value, vertical limit lines, value axis stretched", async () => {
@@ -652,7 +653,7 @@ describe("bar, h-bar and scatter", () => {
     const html = options.tooltip.formatter([
       { seriesName: "series0", name: "api", marker: "<i></i>", value: 1200, data: bars.data[0] },
     ]);
-    expect(html).toContain("over 1s");
+    expect(tooltipText(html)).toContain("over 1s");
   });
 });
 
@@ -744,9 +745,9 @@ describe("stacked and h-stacked bars", () => {
         value,
         data: value,
       });
-      expect(options.tooltip.formatter([point("api", 600), point("web", 700)])).not.toContain(
-        "over",
-      );
+      expect(
+        tooltipText(options.tooltip.formatter([point("api", 600), point("web", 700)])),
+      ).not.toContain("over");
     },
   );
 

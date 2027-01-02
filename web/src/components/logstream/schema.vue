@@ -382,9 +382,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                 :alt="t('logStream.envQuickModeMsg')"
                                 class="h-5 w-5"
                               />
-                              <OTooltip class="w-50 text-xs">
-                                {{ t("logStream.envQuickModeMsg") }}
-                              </OTooltip>
+                              <OTooltip
+                                :content="t('logStream.envQuickModeMsg')"
+                                class="w-50 text-xs"
+                              />
                             </span>
                           </div>
                         </template>
@@ -961,6 +962,7 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { useOForm } from "@/lib/forms/Form/useOForm";
 import { makeSchemaFieldsSchema } from "./Schema.schema";
+import { isAuthzOutageError } from "@/utils/authzOutage";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import { isCrossLinkingEnabledForStream } from "@/utils/crossLinking";
@@ -1631,7 +1633,6 @@ export default defineComponent({
           return;
         }
       }
-      patternAssociations.value = ungroupPatternAssociations(patternAssociations.value);
       interface StreamSettingsPayload {
         fields: { name: string; type: string }[];
         partition_keys: { field: string; types: string | { hash: number } }[];
@@ -1659,7 +1660,7 @@ export default defineComponent({
         bloom_filter_fields: [],
         defined_schema_fields: [...indexData.value.defined_schema_fields],
         extended_retention_days: [...indexData.value.extended_retention_days],
-        pattern_associations: [...patternAssociations.value],
+        pattern_associations: ungroupPatternAssociations(patternAssociations.value),
       };
 
       if (showDataRetention.value && Number(dataRetentionDays.value) < 0) {
@@ -1866,6 +1867,7 @@ export default defineComponent({
         })
         .catch((err: any) => {
           loadingState.value = false;
+          if (isAuthzOutageError(err)) return;
           toast({
             variant: "error",
             message: err.response.data.message,

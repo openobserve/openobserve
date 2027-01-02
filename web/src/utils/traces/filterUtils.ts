@@ -123,9 +123,10 @@ export const relaxFieldCondition = (queryStr: string, fieldName: string): string
  */
 export const applyFilterTerm = (
   filter: string,
-  baseValue: string,
+  baseText: string,
   mode: "replace" | "append" = "replace",
 ): string => {
+  const baseValue = dropTrailingSemicolons(baseText);
   const fieldName = mode === "append" ? null : getFieldFromExpression(filter);
   // ANDing onto a bare top-level OR would bind only to its last branch.
   const base = baseValue.trim();
@@ -148,7 +149,7 @@ export const applyFilterTerm = (
 /** Merges a span filter term into the explorer query: `=` replaces the field's top-level `=` conditions, any other term is appended unless already there. */
 export const mergeFilterTerm = (term: string, baseQuery: string): string => {
   if (isCommentOnly(term)) return baseQuery;
-  const base = baseQuery.trim();
+  const base = dropTrailingSemicolons(baseQuery).trim();
   if (!base) return term;
   // A comment-only query has no condition for `and` to join.
   if (isCommentOnly(base)) return `${base}\n${term}`;
@@ -260,17 +261,19 @@ export const dropDanglingConnectors = (query: string): string => {
   return text.trim().replace(/\uE000(\d+)\uE000/g, (_m, index: string) => opaque[Number(index)]);
 };
 
-/** Builds a SQL filter term; only a real null becomes `is null`, the text "null" stays a quoted value. */
+/** Builds a SQL filter term; only a real null becomes `is null`, the text "null" stays a quoted value, and `keepMissing` lets `!=` keep spans without the field. */
 export const buildFilterTerm = (
   field: string,
   value: string | null,
   operator: "=" | "!=" = "=",
+  keepMissing = false,
 ): string => {
   if (value === null) {
     return operator === "=" ? `${field} is null` : `${field} is not null`;
   }
   const escaped = String(value).replace(/'/g, "''");
-  return `${field} ${operator} '${escaped}'`;
+  const term = `${field} ${operator} '${escaped}'`;
+  return operator === "=" || !keepMissing ? term : `(${term} or ${field} is null)`;
 };
 
 /** Splits `query` on a top-level `and`/`or`, skipping quoted text, comments and parenthesised groups. */
@@ -338,6 +341,20 @@ const endsInLineComment = (sql: string): boolean => maskSqlComments(sql).openLin
 
 const isCommentOnly = (sql: string): boolean => maskSqlComments(sql).masked.trim() === "";
 
+/** `sql` without the `;` that ends it, keeping any comment after it; text that has none comes back as typed. */
+const dropTrailingSemicolons = (sql: string): string => {
+  const { masked } = maskSqlComments(sql);
+  const end = masked.replace(/[;\s]+$/, "").length;
+  if (!masked.includes(";", end)) return sql;
+  // split(""), not spread: `masked` is indexed by UTF-16 unit, and an emoji is two of them.
+  const kept = sql
+    .slice(end)
+    .split("")
+    .filter((_ch, i) => masked[end + i] !== ";")
+    .join("");
+  return (sql.slice(0, end) + kept).trimEnd();
+};
+
 const joinWithAnd = (conditions: string[]): string =>
   conditions.reduce((sql, next) => `${sql}${endsInLineComment(sql) ? "\n" : " "}and ${next}`);
 
@@ -358,5 +375,8 @@ const parseSimpleCondition = (
 const conditionKey = (condition: string): string => {
   const cond = parseSimpleCondition(condition);
   if (cond) return `${cond.field} ${cond.operator} ${cond.value}`;
+  // An exclusion that keeps spans without the field is compared by its value, whose case and spaces count.
+  const [, exclusion] = /^\(([\s\S]+) or \S+ is null\)$/i.exec(condition.trim()) ?? [];
+  if (exclusion && parseSimpleCondition(exclusion)) return `${conditionKey(exclusion)} or null`;
   return condition.trim().replace(/\s+/g, " ").toLowerCase();
 };

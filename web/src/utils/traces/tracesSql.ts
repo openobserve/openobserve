@@ -572,7 +572,7 @@ export function fieldValuesSource(info: TracesSqlInfo): { from: string; where: s
   return { from, where };
 }
 
-/** The condition a sidebar tick writes for one field: = or IN for values, IS NULL (and '' unless the type rules out empty text) for the blank row, IS NULL alone for a null cell. */
+/** The condition a sidebar tick writes for one field: = or IN for values, IS NULL (and '' unless the type rules out empty text) for the blank row, IS NULL alone for a null cell. An excluded value keeps rows without the field. */
 export function fieldValuesCondition(
   ref: string,
   values: string[],
@@ -602,6 +602,8 @@ export function fieldValuesCondition(
     : exact.includes(null)
       ? [`${ref} IS ${exclude ? "NOT " : ""}NULL`]
       : [];
+  // `!=` and NOT IN drop a row without the field, which only an excluded blank means.
+  if (exclude && list && !blank.length) return `(${list} OR ${ref} IS NULL)`;
   const parts = [list, ...blank].filter(Boolean);
   return parts.length > 1 ? `(${parts.join(exclude ? " AND " : " OR ")})` : (parts[0] ?? "");
 }

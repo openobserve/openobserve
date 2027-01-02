@@ -20,7 +20,10 @@ import type {
   AutoObserveIncidentItem,
   AutoObserveIncidentList,
   AutoObservePage,
+  AutoObservePageContact,
   AutoObservePageOutcome,
+  AutoObservePageReason,
+  AutoObserveRaiseState,
 } from "@/services/autoobserve";
 import type { Incident, RunFailure } from "@/services/incidents";
 import {
@@ -257,24 +260,220 @@ const PAGE_OUTCOME: Record<
     routing: false,
     unfold: { outcome: "held", tone: "warning" },
   },
+  covered: {
+    short: "autoobserveLive.issues.page.covered",
+    sentence: "autoobserveLive.issues.page.covered",
+    title: "autoobserve.issueLive.page.covered",
+    tone: "neutral",
+    routing: false,
+    unfold: { outcome: "open", tone: "neutral" },
+  },
+  no_steps: {
+    short: "autoobserveLive.issues.page.noStepsUnknown",
+    sentence: "insight.kind.paged.page.noStepsUnknown",
+    title: "autoobserve.issueLive.page.noSteps",
+    tone: "warning",
+    routing: false,
+    unfold: { outcome: "held", tone: "warning" },
+  },
+};
+
+const PAGE_CONTACT: Record<
+  AutoObservePageContact,
+  { who: I18nKey; was: I18nKey; title: I18nKey; unfold: UnfoldOutcome }
+> = {
+  paged: {
+    who: "insight.kind.paged.page.paged",
+    was: "autoobserve.issueLive.timeline.wasPaged",
+    title: "autoobserve.issueLive.page.paged",
+    unfold: "paged",
+  },
+  emailed: {
+    who: "insight.kind.paged.page.emailed",
+    was: "autoobserve.issueLive.timeline.wasEmailed",
+    title: "autoobserve.issueLive.page.emailed",
+    unfold: "notified",
+  },
+  notified: {
+    who: "insight.kind.paged.page.notified",
+    was: "autoobserve.issueLive.timeline.wasNotified",
+    title: "autoobserve.issueLive.page.notified",
+    unfold: "notified",
+  },
+};
+
+const RAISE_UNSENT: Record<
+  Exclude<AutoObserveRaiseState, "sent">,
+  { short: I18nKey; title: I18nKey; tone: PageTone; unfold: UnfoldOutcome }
+> = {
+  acknowledged: {
+    short: "autoobserveLive.issues.page.raiseAcknowledged",
+    title: "autoobserve.issueLive.page.raiseAcknowledged",
+    tone: "neutral",
+    unfold: "open",
+  },
+  acknowledged_later: {
+    short: "autoobserveLive.issues.page.raiseAcknowledgedLater",
+    title: "autoobserve.issueLive.page.raiseAcknowledgedLater",
+    tone: "neutral",
+    unfold: "open",
+  },
+  sending: {
+    short: "autoobserveLive.issues.page.raiseSending",
+    title: "autoobserve.issueLive.page.raiseSending",
+    tone: "pending",
+    unfold: "open",
+  },
+  snoozed: {
+    short: "autoobserveLive.issues.page.raiseSnoozed",
+    title: "autoobserve.issueLive.page.raiseSnoozed",
+    tone: "pending",
+    unfold: "held",
+  },
+  waiting: {
+    short: "autoobserveLive.issues.page.raiseWaiting",
+    title: "autoobserve.issueLive.page.raiseWaiting",
+    tone: "pending",
+    unfold: "open",
+  },
+};
+
+const SNOOZED_CONTACT: Record<AutoObservePageContact, I18nKey> = {
+  paged: "insight.kind.paged.page.raise.snoozedPaged",
+  emailed: "insight.kind.paged.page.raise.snoozedEmailed",
+  notified: "insight.kind.paged.page.raise.snoozedNotified",
+};
+
+const PAGE_REASON: Record<AutoObservePageReason, I18nKey> = {
+  whole_deployment: "insight.kind.paged.page.reason.whole_deployment",
+  service_errors: "insight.kind.paged.page.reason.service_errors",
+  org_stopped: "insight.kind.paged.page.reason.org_stopped",
+  streams_stopped: "insight.kind.paged.page.reason.streams_stopped",
+  alert_uses: "insight.kind.paged.page.reason.alert_uses",
+  alert_unknown: "insight.kind.paged.page.reason.alert_unknown",
+  no_alert_uses: "insight.kind.paged.page.reason.no_alert_uses",
+};
+
+// The same reasons as whole sentences; the other two are never what a raise ends at.
+const RAISE_REASON: Partial<Record<AutoObservePageReason, I18nKey>> = {
+  whole_deployment: "autoobserve.issueLive.timeline.raisedReason.whole_deployment",
+  org_stopped: "autoobserve.issueLive.timeline.raisedReason.org_stopped",
+  streams_stopped: "autoobserve.issueLive.timeline.raisedReason.streams_stopped",
+  alert_uses: "autoobserve.issueLive.timeline.raisedReason.alert_uses",
+  alert_unknown: "autoobserve.issueLive.timeline.raisedReason.alert_unknown",
+};
+
+/** The team as a sentence names it, also when its name is unknown. */
+export const pageTeam = (t: TranslateFn, page: AutoObservePage): I18nText =>
+  page.team_name ? raw(page.team_name) : t("insight.kind.paged.page.someTeam");
+
+const leadingTeam = (t: TranslateFn, page: AutoObservePage): I18nText =>
+  page.team_name ? raw(page.team_name) : t("insight.kind.paged.page.someTeamStart");
+
+// The alert reasons speak of this incident's own streams, the others of every stream counted.
+const pageReason = (
+  t: TranslateFn,
+  page: AutoObservePage,
+  members: number,
+  keys: Partial<Record<AutoObservePageReason, I18nKey>> = PAGE_REASON,
+): I18nText | null => {
+  const key = page.reason && keys[page.reason];
+  if (!key) return null;
+  const own = page.reason === "alert_uses" || page.reason === "alert_unknown";
+  const count = own ? members : (page.streams ?? members);
+  return t(key, { count }, count);
+};
+
+/** Where a raise stands with no send recorded yet; null once its page went out. */
+export const pageUnsentLine = (t: TranslateFn, page: AutoObservePage): I18nText | null => {
+  const state = page.outcome === "paged" ? page.raise?.state : undefined;
+  const team = leadingTeam(t, page);
+  if (state === "acknowledged") return t("insight.kind.paged.page.raise.acknowledged", { team });
+  if (state === "acknowledged_later")
+    return t("insight.kind.paged.page.raise.acknowledgedLater", { team });
+  if (state === "sending")
+    return t("insight.kind.paged.page.raise.sending", { team: pageTeam(t, page) });
+  if (state === "snoozed") return t(SNOOZED_CONTACT[page.contact ?? "paged"], { team });
+  if (state === "waiting")
+    return t("insight.kind.paged.page.raise.waiting", { severity: raw(page.severity ?? "") });
+  return null;
+};
+
+/** "Platform was emailed."; null unless the server says how the team was contacted. */
+export const pageContactLine = (t: TranslateFn, page: AutoObservePage): I18nText | null => {
+  const contact = page.outcome === "paged" && page.contact ? PAGE_CONTACT[page.contact] : undefined;
+  return contact ? t(contact.was, { team: leadingTeam(t, page) }) : null;
+};
+
+/** A raise in the timeline: why, then what it did for the team unless that has its own row. */
+export const pageRaiseLine = (
+  t: TranslateFn,
+  page: AutoObservePage,
+  members: number,
+  sentLater = false,
+): I18nText => {
+  const reason = pageReason(t, page, members, RAISE_REASON);
+  const contact = sentLater ? null : (pageUnsentLine(t, page) ?? pageContactLine(t, page));
+  if (reason && contact)
+    return t("autoobserve.issueLive.timeline.raisedDetail", { reason, contact });
+  return reason ?? contact ?? EMPTY;
 };
 
 /** Who an incident paged; null when the server recorded nothing or sent an unknown outcome. */
 export const pageOutcomeCopy = (
   t: TranslateFn,
   page: AutoObservePage | null | undefined,
+  members = 1,
 ): PageOutcomeCopy | null => {
   const copy = page ? PAGE_OUTCOME[page.outcome] : undefined;
   if (!page || !copy) return null;
-  const team =
-    page.outcome === "paged" && page.team_name
-      ? t("insight.kind.paged.page.paged", { team: raw(page.team_name) })
-      : null;
-  return {
+  const team = pageTeam(t, page);
+  const { severity } = page;
+  const words = {
     ...copy,
-    short: team ?? t(copy.short),
-    sentence: team ?? t(copy.sentence),
+    short: t(copy.short),
+    sentence: t(copy.sentence),
     title: t(copy.title),
+  };
+  if (page.outcome === "covered")
+    return {
+      ...words,
+      sentence: t("insight.kind.paged.page.covered", { team: leadingTeam(t, page) }),
+    };
+  if (page.outcome === "no_steps" && severity)
+    return {
+      ...words,
+      short: t("autoobserveLive.issues.page.noSteps", { team, severity: raw(severity) }),
+      sentence: t("insight.kind.paged.page.noSteps", { team, severity: raw(severity) }),
+    };
+  if (page.outcome !== "paged") return words;
+  const unsent = pageUnsentLine(t, page);
+  if (unsent && severity && page.raise && page.raise.state !== "sent") {
+    const raise = RAISE_UNSENT[page.raise.state];
+    return {
+      ...words,
+      short: t(raise.short, { severity: raw(severity) }),
+      sentence: t("insight.kind.paged.page.raise.sentence", {
+        severity: raw(severity),
+        what: unsent,
+      }),
+      title: t(raise.title),
+      tone: raise.tone,
+      unfold: { ...copy.unfold, outcome: raise.unfold },
+    };
+  }
+  const contact = page.contact && PAGE_CONTACT[page.contact];
+  const who = t((contact ?? PAGE_CONTACT.paged).who, { team });
+  const reason = pageReason(t, page, members);
+  return {
+    ...words,
+    short: who,
+    sentence:
+      severity && reason
+        ? t("insight.kind.paged.page.withReason", { who, severity: raw(severity), reason })
+        : who,
+    title: contact ? t(contact.title) : words.title,
+    unfold: { ...copy.unfold, outcome: contact?.unfold ?? copy.unfold.outcome },
   };
 };
 
@@ -526,6 +725,7 @@ export const pagedCopy = (t: TranslateFn) => ({
   openIncident: t("autoobserveLive.incidents.openIncident"),
   viewAnalysis: t("autoobserveLive.incidents.viewAnalysis"),
   showNew: t("autoobserveLive.incidents.showNew"),
+  openCovering: t("autoobserveLive.incidents.openCovering"),
   seeAll: t("autoobserveLive.incidents.seeAll"),
   seeAllIssues: t("autoobserveLive.incidents.seeAllIssues"),
   emptyTitle: t("autoobserveLive.incidents.empty.title"),
@@ -547,25 +747,22 @@ export const analysisLink = (org: string, id: string): IncidentRoute => ({
   query: { org_identifier: org, tab: "incidentAnalysis" },
 });
 
-// An older server sends no run end, so the client notes when it first saw the run ended.
-const runEndSeenMs = new Map<string, number>();
-
 const awaitsStep = (item: AutoObserveIncidentItem, nowMs: number): boolean => {
   const run = item.investigation;
   const view = item.context?.next_step;
   if (!run.run_id || run.state !== "completed" || !view) return false;
   // A ready step from an earlier run still waits for this run's step.
   if (view.step.run_id === run.run_id) return false;
+  // A run an older server stored without its end ended long ago, so it owes no step now.
   const ended = run.summary?.ended_at;
-  if (typeof ended === "number") return nowMs - ended / 1000 < CONTEXT_GRACE_MS;
-  const seen = runEndSeenMs.get(run.run_id) ?? nowMs;
-  runEndSeenMs.set(run.run_id, seen);
-  return nowMs - seen < CONTEXT_GRACE_MS;
+  return typeof ended === "number" && nowMs - ended / 1000 < CONTEXT_GRACE_MS;
 };
 
-/** True while the item's analysis runs or its context still owes a write: the first ask, the recheck or a step. */
+/** True while the item's analysis runs or its context still owes a write: the first ask, the recheck or a step.
+ * A resolved incident is owed only the step of a run that just ended. */
 export const itemPolls = (item: AutoObserveIncidentItem, nowMs: number): boolean => {
   if (isLiveRca(item.investigation)) return true;
+  if (item.incident.status === "resolved") return awaitsStep(item, nowMs);
   const cx = item.context;
   if (!cx) return false;
   const recheck = cx.recheck_at;

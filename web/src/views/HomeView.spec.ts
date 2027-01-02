@@ -116,6 +116,10 @@ vi.mock("@/views/AssistantView.vue", () => ({
     template: '<div data-test="assistant-view-stub" :data-chat="chatId" :data-bare="bare" />',
   },
 }));
+vi.mock("@/components/ai_memory/AiMemoryPanel.vue", () => ({
+  __esModule: true,
+  default: { name: "AiMemoryPanel", template: '<button data-test="memory-stub" />' },
+}));
 vi.mock("@/views/home/HomeChatsRail.vue", () => ({
   __esModule: true,
   default: {
@@ -1190,6 +1194,29 @@ describe("HomeView", () => {
           "true",
         );
       });
+
+      it.each([
+        ["the start screen without a rail", false, { tab: "ai" }, "available", true],
+        ["a start screen whose rail pins it", true, { tab: "ai" }, "available", false],
+        ["a chat, whose own bar has it", false, { tab: "ai", thread: "abc" }, "available", false],
+        ["another tab", false, { tab: "overview" }, "available", false],
+        ["a user who cannot chat", false, { tab: "ai" }, "no_permission", false],
+      ])(
+        "puts memory in the page header for %s: %s",
+        async (_where, rail, query, access, shown) => {
+          reactive(wide).value = rail;
+          reactive(gate).value = access;
+          try {
+            await router.replace({ name: "home", query });
+            wrapper = mountHome();
+            await resolveKey("k1");
+            await settleAsync();
+            expect(has("memory-stub")).toBe(shown);
+          } finally {
+            reactive(gate).value = "available";
+          }
+        },
+      );
 
       it("goes back to the AI tab's Ask box when the selected AI tab is picked again (#12)", async () => {
         reactive(wide).value = false;

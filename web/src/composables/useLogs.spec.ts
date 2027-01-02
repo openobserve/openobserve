@@ -419,6 +419,17 @@ describe("Use Logs Composable", () => {
       expect(wrapper.vm.searchObj.meta.freeTextScan).toEqual({});
     });
 
+    it("applies the period and quick mode of a link with no stream and no query", async () => {
+      wrapper.vm.searchObj.meta.quickMode = true;
+      wrapper.vm.router.currentRoute.value.query = { period: "6h", quick_mode: "false", query: "" };
+      await wrapper.vm.restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.data.datetime).toMatchObject({
+        type: "relative",
+        relativeTimePeriod: "6h",
+      });
+      expect(wrapper.vm.searchObj.meta.quickMode).toBe(false);
+    });
+
     it("restores a standard-base64 query whose + arrived as a space", async () => {
       const { restoreUrlQueryParams } = wrapper.vm;
       wrapper.vm.router.currentRoute.value.query = {
