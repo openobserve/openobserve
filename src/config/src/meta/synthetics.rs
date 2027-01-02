@@ -1452,6 +1452,13 @@ fn human_ms(ms: i64) -> String {
     }
 }
 
+fn validate_port(port: u16) -> Result<(), String> {
+    if port == 0 {
+        return Err("config.port: must be 1..=65535, got 0".to_string());
+    }
+    Ok(())
+}
+
 /// Bounds a protocol check's `timeout_ms` and its full retry sequence.
 ///
 /// The browser path has had this since `journey_budget_ms` was introduced; the
@@ -1604,6 +1611,9 @@ const MIN_INTERVAL_SECS: i64 = 1;
 /// Minimum schedule interval (seconds) for browser checks — each fire costs
 /// one Lambda invocation per location per browser×device combo.
 const MIN_BROWSER_INTERVAL_SECS: i64 = 60;
+/// The browser cron rule in `Synthetic::validate` counts second values, which is exact only for a
+/// 60 s floor. Another floor needs another rule.
+const _: () = assert!(MIN_BROWSER_INTERVAL_SECS == 60);
 
 /// Stand-in for a placeholder while validating a templated URL's shape.
 const TEMPLATE_PROBE_TOKEN: &str = "placeholder";
@@ -1823,15 +1833,24 @@ impl Synthetic {
         match self.frequency.frequency_type {
             SyntheticFrequencyType::Cron => {
                 use std::str::FromStr;
+
+                use cron::TimeUnitSpec;
                 if self.frequency.cron.trim().is_empty() {
                     return Err("frequency.cron: must not be empty for cron type".to_string());
                 }
-                cron::Schedule::from_str(&self.frequency.cron).map_err(|e| {
+                let schedule = cron::Schedule::from_str(&self.frequency.cron).map_err(|e| {
                     format!(
                         "frequency.cron: invalid expression '{}': {e}",
                         self.frequency.cron
                     )
                 })?;
+                // Two second values always fall in the same minute, so some gap is under 60 s.
+                if self.check_type == SyntheticType::Browser && schedule.seconds().count() > 1 {
+                    return Err(format!(
+                        "frequency.cron: interval too short ('{}' runs more than once a minute, {MIN_BROWSER_INTERVAL_SECS}s minimum for {:?} checks)",
+                        self.frequency.cron, self.check_type
+                    ));
+                }
             }
             _ => {
                 if self.frequency.interval < 1 {
@@ -2067,14 +2086,15 @@ impl Synthetic {
                 Ok(())
             }
             SyntheticType::Tcp => serde_json::from_value::<TcpConfig>(self.config.clone())
-                .map(|_| ())
-                .map_err(|e| format!("config: not a valid tcp config: {e}")),
+                .map_err(|e| format!("config: not a valid tcp config: {e}"))
+                .and_then(|cfg| validate_port(cfg.port)),
             SyntheticType::Tls => serde_json::from_value::<TlsConfig>(self.config.clone())
-                .map(|_| ())
-                .map_err(|e| format!("config: not a valid tls config: {e}")),
+                .map_err(|e| format!("config: not a valid tls config: {e}"))
+                .and_then(|cfg| validate_port(cfg.port)),
             SyntheticType::Ssh => {
                 let cfg: SshConfig = serde_json::from_value(self.config.clone())
                     .map_err(|e| format!("config: not a valid ssh config: {e}"))?;
+                validate_port(cfg.port)?;
                 if cfg.username.trim().is_empty() {
                     return Err("config.username: must not be empty".to_string());
                 }
@@ -4708,6 +4728,38 @@ mod tests {
     }
 
     #[test]
+    fn test_validate_port_zero_is_refused() {
+        let (locs, brs, devs) = allowed();
+        let ssh_auth = serde_json::json!({"type": "password", "secret": ""});
+        for (check_type, config) in [
+            (SyntheticType::Tcp, serde_json::json!({})),
+            (SyntheticType::Tls, serde_json::json!({})),
+            (
+                SyntheticType::Ssh,
+                serde_json::json!({"username": "demo", "auth": ssh_auth}),
+            ),
+        ] {
+            let mut s = valid_tcp_synthetic();
+            s.check_type = check_type;
+            s.config = config;
+
+            s.config["port"] = serde_json::json!(0);
+            let err = s.validate(&locs, &brs, &devs, true).unwrap_err();
+            assert_eq!(
+                err, "config.port: must be 1..=65535, got 0",
+                "{:?}",
+                s.check_type
+            );
+
+            for port in [1, 65535] {
+                s.config["port"] = serde_json::json!(port);
+                let res = s.validate(&locs, &brs, &devs, true);
+                assert!(res.is_ok(), "{:?} port {port}: {res:?}", s.check_type);
+            }
+        }
+    }
+
+    #[test]
     fn test_validate_ssh_config_fields() {
         let (locs, brs, devs) = allowed();
         let mut s = valid_browser_synthetic();
@@ -4876,6 +4928,41 @@ mod tests {
         s.frequency.interval = 30; // < 60s browser floor
         let err = s.validate(&locs, &brs, &devs, true).unwrap_err();
         assert!(err.contains("interval too short"), "{err}");
+    }
+
+    #[test]
+    fn test_validate_browser_cron_interval_floor() {
+        let (locs, brs, devs) = allowed();
+        let with_cron = |mut s: Synthetic, cron: &str| {
+            s.frequency = SyntheticFrequency {
+                frequency_type: SyntheticFrequencyType::Cron,
+                interval: 0,
+                cron: cron.to_string(),
+                timezone: Some("America/New_York".to_string()),
+            };
+            s.validate(&locs, &brs, &devs, true)
+        };
+
+        for cron in [
+            "*/30 * * * * *",
+            "* * * * * *",
+            "0-1 0 9 * * *",
+            "0,30 0 0 1 1 *",
+            "*/30 * * * * * *",
+        ] {
+            let err = with_cron(valid_browser_synthetic(), cron).unwrap_err();
+            assert!(
+                err.starts_with("frequency.cron: interval too short"),
+                "{cron}: {err}"
+            );
+            let tcp = with_cron(valid_tcp_synthetic(), cron);
+            assert!(tcp.is_ok(), "tcp {cron}: {tcp:?}");
+        }
+
+        for cron in ["0 * * * * *", "30 */5 * * * *", "0 * * * * * *"] {
+            let browser = with_cron(valid_browser_synthetic(), cron);
+            assert!(browser.is_ok(), "{cron}: {browser:?}");
+        }
     }
 
     #[test]

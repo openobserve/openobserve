@@ -905,10 +905,10 @@ fn build_page_snapshot(
         if mapped.is_empty() {
             status = engine::ComponentStatus::NoData;
         } else if status == engine::ComponentStatus::Operational
-            && all_checks_in_error(&mapped, &data.states)
+            && all_checks_without_verdict(&mapped, &data.states)
         {
-            // Every probe is failing to produce a verdict: we cannot say the
-            // service is up, so show "no data" rather than plain Operational.
+            // No probe has produced a verdict: we cannot say the service is up,
+            // so show "no data" rather than plain Operational.
             status = engine::ComponentStatus::NoData;
         }
         // A downtime-muted check that fails opens no notice, so without this the
@@ -917,6 +917,21 @@ fn build_page_snapshot(
             status = status.max(engine::ComponentStatus::Maintenance);
         }
         let (last_checked_at, stale_after_secs) = last_checked(&mapped, &data.states);
+        // Recorded downtime and maintenance stay visible, but untested time is not healthy time.
+        let never_tested = no_check_ever_tested(&mapped, &data.states);
+        let uptime_since = page.tracking_since.filter(|_| !never_tested);
+        let mut daily = engine::day_buckets(
+            &incident_segments,
+            &maint_segments,
+            0,
+            page.tracking_since,
+            now,
+        );
+        if never_tested {
+            for day in daily.iter_mut().filter(|d| d.grade == engine::Grade::Ok) {
+                day.grade = engine::Grade::NoData;
+            }
+        }
         current_components.push(engine::CurrentComponent {
             key: key.clone(),
             name: component.name.clone(),
@@ -927,14 +942,8 @@ fn build_page_snapshot(
         history_components.push(engine::HistoryComponent {
             key,
             name: component.name.clone(),
-            uptime: engine::uptime_windows(&incident_segments, page.tracking_since, now),
-            daily: engine::day_buckets(
-                &incident_segments,
-                &maint_segments,
-                0,
-                page.tracking_since,
-                now,
-            ),
+            uptime: engine::uptime_windows(&incident_segments, uptime_since, now),
+            daily,
         });
     }
 
@@ -959,15 +968,42 @@ fn sorted_ids(set: HashSet<String>) -> Vec<String> {
     ids
 }
 
-fn all_checks_in_error(mapped: &[&str], states: &[table::CheckStateRow]) -> bool {
+fn has_no_verdict(status: i32) -> bool {
+    matches!(
+        status,
+        engine::CHECK_STATUS_UNKNOWN | engine::CHECK_STATUS_ERROR
+    )
+}
+
+fn all_checks_without_verdict(mapped: &[&str], states: &[table::CheckStateRow]) -> bool {
     mapped.iter().all(|id| {
         states
             .iter()
             .find(|s| s.id == *id)
             // The badge is the worst job, so a quorum-Up run with one errored location is not No
             // data.
-            .is_some_and(|s| s.last_check_status == engine::CHECK_STATUS_ERROR && s.up_runs == 0)
+            .is_some_and(|s| has_no_verdict(s.last_check_status) && s.up_runs == 0)
     })
+}
+
+/// True when the component has checks and no run of any of them ever tested the site.
+fn no_check_ever_tested(mapped: &[&str], states: &[table::CheckStateRow]) -> bool {
+    !mapped.is_empty()
+        && mapped.iter().all(|id| {
+            states
+                .iter()
+                .find(|s| s.id == *id)
+                .is_some_and(never_tested)
+        })
+}
+
+fn never_tested(s: &table::CheckStateRow) -> bool {
+    use config::meta::synthetics::RunClass;
+    let class = RunClass::from_db(s.last_run_class);
+    // An Error badge with an Unknown class is a row from before the run class: it can have history.
+    let measured_nothing = class != RunClass::Unknown && !class.counts_for_uptime();
+    s.last_tested_at == 0
+        && (s.last_check_status == engine::CHECK_STATUS_UNKNOWN || measured_nothing)
 }
 
 /// When a check last tested the site: `last_tested_at`, the newest finalized run that tested it.
@@ -978,7 +1014,7 @@ fn tested_at(s: &table::CheckStateRow) -> Option<i64> {
     }
     // A row from before the run class existed: trust the badge.
     let legacy = RunClass::from_db(s.last_run_class) == RunClass::Unknown
-        && s.last_check_status != engine::CHECK_STATUS_ERROR;
+        && !has_no_verdict(s.last_check_status);
     let ts = if legacy {
         s.status_run_ts.max(s.last_triggered_at)
     } else {
@@ -1381,13 +1417,25 @@ mod fast_pass_tests {
     fn all_error_component_is_not_operational() {
         let e = engine::CHECK_STATUS_ERROR;
         let states = vec![row("a", e), row("b", e), row("c", 1)];
-        assert!(all_checks_in_error(&["a", "b"], &states));
-        assert!(!all_checks_in_error(&["a", "c"], &states));
-        assert!(!all_checks_in_error(&["a", "missing"], &states));
+        assert!(all_checks_without_verdict(&["a", "b"], &states));
+        assert!(!all_checks_without_verdict(&["a", "c"], &states));
+        assert!(!all_checks_without_verdict(&["a", "missing"], &states));
         // 2 passed + 1 errored: the badge is Error, but the verdict is Up.
         let mut up = row("a", e);
         up.up_runs = 1;
-        assert!(!all_checks_in_error(&["a"], &[up]));
+        assert!(!all_checks_without_verdict(&["a"], &[up]));
+    }
+
+    #[test]
+    fn a_check_that_never_ran_has_no_verdict_and_no_test_time() {
+        let mut new = row("new", UNKNOWN);
+        new.last_triggered_at = NOW;
+        let states = vec![new.clone(), row("e", ERROR), row("up", 1)];
+        assert!(all_checks_without_verdict(&["new"], &states));
+        assert!(all_checks_without_verdict(&["new", "e"], &states));
+        assert!(!all_checks_without_verdict(&["new", "up"], &states));
+        // The dispatch time is not a test time.
+        assert_eq!(tested_at(&new), None);
     }
 
     const NOW: i64 = 1_800_000_000_000_000;
@@ -1476,6 +1524,129 @@ mod fast_pass_tests {
 
     const DOWN: i32 = engine::CHECK_STATUS_DOWN;
     const ERROR: i32 = engine::CHECK_STATUS_ERROR;
+    const UNKNOWN: i32 = engine::CHECK_STATUS_UNKNOWN;
+
+    fn dispatched(id: &str, badge: i32) -> table::CheckStateRow {
+        table::CheckStateRow {
+            last_triggered_at: NOW - 60_000_000,
+            ..row(id, badge)
+        }
+    }
+
+    fn grades(component: &engine::HistoryComponent) -> HashSet<String> {
+        component
+            .daily
+            .iter()
+            .map(|d| format!("{:?}", d.grade))
+            .collect()
+    }
+
+    fn assert_no_uptime(component: &engine::HistoryComponent) {
+        let u = &component.uptime;
+        assert_eq!((u.d1, u.d7, u.d30, u.d90), (None, None, None, None));
+    }
+
+    /// A resolved notice from two hours to one hour ago, on the last day of the history.
+    fn past_notice(kind: engine::NoticeKind, impact: engine::Impact) -> status_page_notices::Model {
+        let from = NOW - 7_200_000_000;
+        let to = NOW - 3_600_000_000;
+        serde_json::from_value(serde_json::json!({
+            "id": "n1", "org_id": "org", "kind": kind as i32, "impact": impact as i32,
+            "source": 1, "title": "Past", "body": "", "state": 2, "starts_at": from,
+            "resolved_at": to, "segments": encode(&[engine::Segment { from, to: Some(to) }]),
+            "excluded_from_uptime": false, "deleted_at": null, "auto_check_id": null,
+            "auto_recovery_streak": 0, "owner": null, "created_at": 0, "updated_at": 0
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_component_whose_checks_never_tested_the_site_claims_nothing() {
+        use config::meta::synthetics::RunClass;
+        for (badge, class) in [
+            (UNKNOWN, RunClass::Unknown),
+            (ERROR, RunClass::NotMeasured),
+            (ERROR, RunClass::Misconfigured),
+        ] {
+            let mut check = dispatched("chk", badge);
+            check.last_run_class = class.to_db();
+            let data = tick(&["p1"], vec![check], &[]);
+            let (current, history, _) =
+                build_page_snapshot(&data.pages[0], &data, &HashMap::new(), NOW);
+            let component = &current.components[0];
+            assert_eq!(component.status, engine::ComponentStatus::NoData);
+            assert_eq!(component.last_checked_at, None, "{class:?}");
+            assert_no_uptime(&history.components[0]);
+            assert_eq!(
+                grades(&history.components[0]),
+                HashSet::from(["NoData".to_string()]),
+                "{class:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_check_that_tested_the_site_before_its_errors_keeps_its_uptime() {
+        let mut check = dispatched("chk", ERROR);
+        check.last_run_class = config::meta::synthetics::RunClass::NotMeasured.to_db();
+        check.last_tested_at = NOW - 3_600_000_000;
+        let data = tick(&["p1"], vec![check], &[]);
+        let history = build_page_snapshot(&data.pages[0], &data, &HashMap::new(), NOW).1;
+        assert_eq!(history.components[0].uptime.d90, Some(100.0));
+        assert!(grades(&history.components[0]).contains("Ok"));
+    }
+
+    #[test]
+    fn one_new_check_beside_a_healthy_one_keeps_the_component_operational() {
+        let mut data = tick(
+            &["p1"],
+            vec![dispatched("chk", UNKNOWN), dispatched("up", 1)],
+            &[],
+        );
+        data.mappings.push(mapping("p1", "up"));
+        let (current, history, _) =
+            build_page_snapshot(&data.pages[0], &data, &HashMap::new(), NOW);
+        assert_eq!(
+            current.components[0].status,
+            engine::ComponentStatus::Operational
+        );
+        assert!(current.components[0].last_checked_at.is_some());
+        assert_eq!(history.components[0].uptime.d90, Some(100.0));
+        assert!(grades(&history.components[0]).contains("Ok"));
+    }
+
+    #[test]
+    fn an_error_badge_from_before_the_run_class_keeps_its_uptime() {
+        let data = tick(&["p1"], vec![dispatched("chk", ERROR)], &[]);
+        let history = build_page_snapshot(&data.pages[0], &data, &HashMap::new(), NOW).1;
+        assert_eq!(history.components[0].uptime.d90, Some(100.0));
+    }
+
+    #[test]
+    fn recorded_notices_stay_visible_when_no_check_tested_the_site() {
+        for (kind, impact, grade) in [
+            (
+                engine::NoticeKind::Incident,
+                engine::Impact::MajorOutage,
+                "Severe",
+            ),
+            (
+                engine::NoticeKind::Maintenance,
+                engine::Impact::None,
+                "Maint",
+            ),
+        ] {
+            let data = tick(&["p1"], vec![dispatched("chk", UNKNOWN)], &[]);
+            let notice = past_notice(kind, impact);
+            let notices = HashMap::from([("p1-comp", vec![&notice])]);
+            let history = build_page_snapshot(&data.pages[0], &data, &notices, NOW).1;
+            assert_no_uptime(&history.components[0]);
+            assert_eq!(
+                grades(&history.components[0]),
+                HashSet::from(["NoData".to_string(), grade.to_string()])
+            );
+        }
+    }
 
     #[test]
     fn a_muted_check_that_meets_the_open_condition_shows_maintenance() {
