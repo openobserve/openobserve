@@ -506,6 +506,7 @@
       "logs-autocomplete-quote-enter.spec.js",
       "logs-autocomplete-suggestions.spec.js",
       "logs-query-editor-keyboard.spec.js",
+      "logsInterestingGroupBy.spec.js",
       "logs-sql-autocomplete.spec.js",
       "monaco-query-prefill.spec.js"
     ],
