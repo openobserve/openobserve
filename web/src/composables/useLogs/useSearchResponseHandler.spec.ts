@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { isReactive, reactive, watchEffect } from "vue";
 import { useSearchResponseHandler } from "./useSearchResponseHandler";
 import { logsUtils } from "./logsUtils";
 import useNotifications from "@/composables/useNotifications";
@@ -888,6 +889,21 @@ describe("useSearchResponseHandler", () => {
           { id: 3 },
           { id: 4 },
         ]);
+      });
+
+      it("appends into the same array, so a results watcher runs once per page and rows stay plain", () => {
+        const { searchObj } = mockState;
+        searchObj.data.queryResults = reactive(searchObj.data.queryResults) as any;
+        responseHandler.handleSearchResponse(pagePayload as any, hitsResponse([{ id: 1 }]) as any);
+        const firstChunk = searchObj.data.queryResults.hits;
+        let shown = 0;
+        watchEffect(() => (shown = searchObj.data.queryResults.hits.length), { flush: "sync" });
+
+        responseHandler.handleSearchResponse(pagePayload as any, hitsResponse([{ id: 2 }]) as any);
+
+        expect(searchObj.data.queryResults.hits).toBe(firstChunk);
+        expect(shown).toBe(2);
+        expect(isReactive(searchObj.data.queryResults.hits[1])).toBe(false);
       });
     });
   });

@@ -1055,7 +1055,6 @@ export default defineComponent({
         ? null
         : { key: chartKey.value, view: viewKey, data: newOptions };
 
-      // ChartRenderer deep-watches the options; a raw tree skips that walk, a new wrapper still triggers it.
       if (newOptions.options) markRaw(newOptions.options);
       return {
         ...newOptions,

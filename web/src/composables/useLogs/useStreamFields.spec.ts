@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it, beforeEach, vi, afterEach } from "vitest";
-import { defineComponent } from "vue";
+import { defineComponent, watchEffect } from "vue";
 import { mount } from "@vue/test-utils";
 import { createI18n } from "vue-i18n";
 import store from "@/test/unit/helpers/store";
@@ -319,6 +319,28 @@ describe("useStreamFields Composable", () => {
       expect([...fieldValues.value.service_name]).toEqual(["querier", "ingester"]);
       expect(fieldValues.value._timestamp).toBeUndefined();
       expect(fieldValues.value.msg).toBeUndefined();
+    });
+
+    it("tells readers about a new field and a new value, but not about a repeated one", () => {
+      let runs = 0;
+      const stop = watchEffect(
+        () => {
+          runs++;
+          void [...(fieldValues.value.level ?? [])];
+        },
+        { flush: "sync" },
+      );
+      wrapper.vm.updateFieldValues();
+      expect(runs).toBeGreaterThan(1);
+
+      const afterFirst = runs;
+      wrapper.vm.updateFieldValues();
+      expect(runs).toBe(afterFirst);
+
+      searchObj.data.queryResults.hits.push({ level: "fatal" });
+      wrapper.vm.updateFieldValues();
+      expect(runs).toBe(afterFirst + 1);
+      stop();
     });
 
     it("empties the list in place on a new search, so the editor's copy stays live", () => {

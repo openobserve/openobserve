@@ -705,11 +705,9 @@ export default {
         multiStreamFields.value.includes(key));
 
     const updateMultiStreamFields = () => {
-      searchObj.data.stream.selectedStreamFields.forEach((item: any) => {
-        if (item.streams?.length == searchObj.data.stream.selectedStream.length) {
-          multiStreamFields.value.push(item.name);
-        }
-      });
+      multiStreamFields.value = searchObj.data.stream.selectedStreamFields
+        .filter((item: any) => item.streams?.length == searchObj.data.stream.selectedStream.length)
+        .map((item: any) => item.name);
     };
 
     watch(activeTab, async () => {

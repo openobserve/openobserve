@@ -36,7 +36,10 @@ vi.mock("@/composables/useWorkloadDetection", () => ({
   useWorkloadDetection: () => ({ states: workloadStates, refresh: refreshMock }),
 }));
 
-vi.mock("@/composables/useHostMetricsDashboard", () => ({ importHostMetricsDashboard }));
+vi.mock("@/composables/useHostMetricsDashboard", () => ({
+  HOST_METRICS_DASHBOARD_TITLE: "Host Metrics",
+  importHostMetricsDashboard,
+}));
 
 vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: toastMock }));
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));

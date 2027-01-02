@@ -1574,6 +1574,21 @@ describe("auto-refresh", () => {
     expect(h.hits()).toHaveLength(3);
   });
 
+  it("hidden tab: ticks are held, and showing the tab again allows exactly one search", () => {
+    const h = refreshing();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    expect(h.engine.tick()).toBe("paused");
+    expect(h.engine.tick()).toBe("paused");
+    vi.runAllTimers();
+    expect(h.hits()).toHaveLength(1);
+
+    visibility.mockRestore();
+    expect(h.engine.checkRefreshResume()).toBe(true);
+    vi.runAllTimers();
+    expect(h.hits()).toHaveLength(2);
+    expect(h.engine.checkRefreshResume()).toBe(false);
+  });
+
   it("missedTick: the same counts hold with a phase-2 pause consumer registered", () => {
     const h = refreshing();
     let reading = true;

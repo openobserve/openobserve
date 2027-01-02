@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { shallowReactive } from "vue";
 import { searchState } from "@/composables/useLogs/searchState";
 import { logsUtils } from "@/composables/useLogs/logsUtils";
 import useStreamFields from "@/composables/useLogs/useStreamFields";
@@ -188,7 +189,8 @@ export const useSearchResponseHandler = () => {
 
     if (!appendResult) {
       clearCache();
-      searchObj.data.queryResults.hits = hits;
+      // Rows are read-only, so only the array is reactive; a deep proxy per row slows large results.
+      searchObj.data.queryResults.hits = shallowReactive(hits);
     } else {
       searchObj.data.queryResults.hits.push(...hits);
     }

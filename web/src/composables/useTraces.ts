@@ -293,7 +293,8 @@ const defaultObject = {
         services?: Record<string, number>;
       } | null,
       traceId: "",
-      spanList: [],
+      // Spans are read-only once loaded, so a deep proxy per span only costs time.
+      spanList: shallowRef<any[]>([]),
       isLoadingTraceMeta: false,
       isLoadingTraceDetails: false,
       selectedSpanId: "" as string | null,

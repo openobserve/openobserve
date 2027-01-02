@@ -38,10 +38,13 @@ const mockChart = {
 };
 
 // Mock ECharts
-vi.mock("echarts", () => ({
+vi.mock("echarts/core", () => ({
   use: vi.fn(),
   init: vi.fn(() => mockChart),
 }));
+
+vi.mock("echarts/charts", () => ({ BarChart: vi.fn(), LineChart: vi.fn(), PieChart: vi.fn() }));
+vi.mock("echarts/features", () => ({ LabelLayout: vi.fn(), LegacyGridContainLabel: vi.fn() }));
 
 // Mock ECharts components
 vi.mock("echarts/components", () => ({
@@ -51,6 +54,7 @@ vi.mock("echarts/components", () => ({
   ToolboxComponent: vi.fn(),
   LegendComponent: vi.fn(),
   DataZoomComponent: vi.fn(),
+  GraphicComponent: vi.fn(),
 }));
 
 // Mock ECharts renderers
@@ -156,7 +160,7 @@ describe("CustomChartRenderer", () => {
     store.state.theme = "light";
     MockResizeObserver.instances = [];
     // Reset all mocks to their original implementation
-    const echarts = await import("echarts");
+    const echarts = await import("echarts/core");
     echarts.init.mockReturnValue(mockChart);
   });
 
@@ -197,7 +201,7 @@ describe("CustomChartRenderer", () => {
 
   describe("ECharts Integration", () => {
     it("should initialize ECharts on mount", async () => {
-      const echarts = await import("echarts");
+      const echarts = await import("echarts/core");
 
       wrapper = createWrapper();
       await waitForChartInit(wrapper);
@@ -222,7 +226,7 @@ describe("CustomChartRenderer", () => {
     });
 
     it("should not init ECharts when unmounted while echarts-gl loads", async () => {
-      const echarts = await import("echarts");
+      const echarts = await import("echarts/core");
       const unmounted = createWrapper();
       unmounted.unmount();
 
@@ -233,7 +237,7 @@ describe("CustomChartRenderer", () => {
     });
 
     it("should use canvas renderer by default", async () => {
-      const echarts = await import("echarts");
+      const echarts = await import("echarts/core");
 
       wrapper = createWrapper();
       await waitForChartInit(wrapper);
@@ -424,7 +428,7 @@ describe("CustomChartRenderer", () => {
     const lastOption = () => mockChart.setOption.mock.calls.at(-1)?.[0];
 
     it("keeps the default theme and no background in light mode", async () => {
-      const echarts = await import("echarts");
+      const echarts = await import("echarts/core");
       wrapper = createWrapper();
       await waitForChartInit(wrapper);
 
@@ -436,7 +440,7 @@ describe("CustomChartRenderer", () => {
     });
 
     it("inits with the dark theme and a transparent background in dark mode", async () => {
-      const echarts = await import("echarts");
+      const echarts = await import("echarts/core");
       store.state.theme = "dark";
 
       wrapper = createWrapper();
@@ -489,7 +493,7 @@ describe("CustomChartRenderer", () => {
     });
 
     it("re-creates the instance in the new theme when the theme changes", async () => {
-      const echarts = await import("echarts");
+      const echarts = await import("echarts/core");
       wrapper = createWrapper();
       await waitForChartInit(wrapper);
 
@@ -511,7 +515,7 @@ describe("CustomChartRenderer", () => {
     };
 
     it("re-inits the chart once a zero-size container gets a real size", async () => {
-      const echarts = await import("echarts");
+      const echarts = await import("echarts/core");
       wrapper = createWrapper();
       await waitForChartInit(wrapper);
       expect(MockResizeObserver.instances).toHaveLength(2);
@@ -530,7 +534,7 @@ describe("CustomChartRenderer", () => {
     });
 
     it("does not re-init a chart that started with a size", async () => {
-      const echarts = await import("echarts");
+      const echarts = await import("echarts/core");
       setSize(HTMLElement.prototype, 400, 300);
       try {
         wrapper = createWrapper();
@@ -853,7 +857,7 @@ describe("CustomChartRenderer", () => {
     });
 
     it("inits at the live ratio", async () => {
-      const echarts = await import("echarts");
+      const echarts = await import("echarts/core");
       display = fakeDevicePixelRatio(2);
       wrapper = createWrapper();
       await waitForChartInit(wrapper);
@@ -906,7 +910,7 @@ describe("CustomChartRenderer", () => {
     });
 
     it("re-rasterizes the instance in place when the window changes display", async () => {
-      const echarts = await import("echarts");
+      const echarts = await import("echarts/core");
       display = fakeDevicePixelRatio(1);
       wrapper = createWrapper();
       await waitForChartInit(wrapper);

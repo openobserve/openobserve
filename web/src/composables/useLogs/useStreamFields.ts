@@ -15,7 +15,15 @@
 
 import { inferResultFieldType } from "@/utils/logs/resultFieldType";
 import { CancelledError } from "@tanstack/vue-query";
-import { effectScope, getCurrentScope, nextTick, onScopeDispose, ref, type EffectScope } from "vue";
+import {
+  effectScope,
+  getCurrentScope,
+  nextTick,
+  onScopeDispose,
+  ref,
+  toRaw,
+  type EffectScope,
+} from "vue";
 import { byString } from "@/utils/json";
 import { useI18nTyped, raw } from "@/types/i18n";
 import { useStore } from "vuex";
@@ -204,8 +212,13 @@ export const useStreamFields = () => {
       }
 
       const excludedFields = [store.state.zoConfig.timestamp_column, "log", "msg"];
+      if (fieldValues.value === undefined) {
+        fieldValues.value = {};
+      }
+      // Lookups run on the raw sets, so only a value not seen before pays for reactivity.
+      const seenValues = toRaw(fieldValues.value);
       // searchObj.data.queryResults.hits.forEach((item: { [x: string]: any }) => {
-      for (const item of hits) {
+      for (const item of toRaw(hits)) {
         // Create set for each field values and add values to corresponding set
         // Object.keys(item).forEach((key) => {
         for (const key of Object.keys(item)) {
@@ -213,15 +226,11 @@ export const useStreamFields = () => {
             continue;
           }
 
-          if (fieldValues.value === undefined) {
-            fieldValues.value = {};
-          }
-
-          if (fieldValues.value[key] == undefined) {
+          if (seenValues[key] == undefined) {
             fieldValues.value[key] = new Set();
           }
 
-          if (!fieldValues.value[key].has(item[key])) {
+          if (!seenValues[key].has(item[key])) {
             fieldValues.value[key].add(item[key]);
           }
         }

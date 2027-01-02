@@ -25,11 +25,11 @@ import { useTextHighlighter, scopeHighlightQuery } from "@/composables/useTextHi
 import { getThemeColors } from "@/utils/logs/keyValueParser";
 import { escapeHtml } from "@/utils/html";
 import { ANSI_FG_CLASSES, ESC, logLineBody, parseAnsi } from "@/utils/logs/ansi";
-import { ref, watch, onBeforeUnmount, getCurrentInstance } from "vue";
+import { ref, shallowRef, triggerRef, watch, onBeforeUnmount, getCurrentInstance } from "vue";
 import { useTheme } from "@/composables/useTheme";
 
 export function useLogsHighlighter(t: TranslateFn) {
-  const processedResults = ref<Record<string, string>>({});
+  const processedResults = shallowRef<Record<string, string>>({});
 
   const { isDark } = useTheme();
   const currentColors = ref(getThemeColors(isDark.value));
@@ -172,10 +172,8 @@ export function useLogsHighlighter(t: TranslateFn) {
         }
       }
 
-      processedResults.value = {
-        ...processedResults.value,
-        ...batchUpdates,
-      };
+      Object.assign(processedResults.value, batchUpdates);
+      triggerRef(processedResults);
 
       // Yield control back to event loop with tracked timeout
       // This prevents blocking the UI thread

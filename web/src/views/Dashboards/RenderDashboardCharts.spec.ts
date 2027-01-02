@@ -729,6 +729,26 @@ describe("RenderDashboardCharts", () => {
       expect(wrapper.vm.getPanelTimeGate("P1").applied.value.relativeTimePeriod).toBe("1h");
     });
 
+    it("follows a saved panel range, and ignores unrelated panel edits", async () => {
+      await mountWithPanelPicker();
+      const edited = (config: any, title = "P1") => {
+        const next: any = timedDashboard(config);
+        next.tabs[0].panels[0].title = title;
+        return next;
+      };
+      const before = wrapper.vm.panelTimeValues.P1;
+
+      await wrapper.setProps({ dashboardData: edited(RELATIVE_HOUR, "Renamed") });
+      await flushPromises();
+      expect(wrapper.vm.panelTimeValues.P1).toBe(before);
+
+      await wrapper.setProps({
+        dashboardData: edited({ type: "relative", relativeTimePeriod: "3h" }),
+      });
+      await flushPromises();
+      expect(wrapper.vm.panelTimeValues.P1.relativeTimePeriod).toBe("3h");
+    });
+
     it("keeps a picked range waiting with Auto Run off and marks only that panel", async () => {
       await mountWithPanelPicker();
 

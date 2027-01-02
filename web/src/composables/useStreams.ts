@@ -278,6 +278,7 @@ const useStreams = (t: TranslateFn) => {
       void (async () => {
         if (!streamName || !streamType) {
           resolve(null);
+          return;
         }
 
         // The type's list has to be in hand before indexing into it, and asking
@@ -287,6 +288,7 @@ const useStreams = (t: TranslateFn) => {
           await getStreams(streamType, false);
         } catch (e: any) {
           reject(toStreamError(e));
+          return;
         }
 
         try {

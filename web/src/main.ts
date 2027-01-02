@@ -34,7 +34,8 @@ import "./assets/styles/log-highlighting.css";
 import config from "./aws-exports";
 
 import { useReo } from "./services/reodotdev_analytics";
-import { contextRegistry, createDefaultContextProvider } from "./composables/contextProviders";
+import { contextRegistry } from "./composables/contextProviders/registry";
+import { createDefaultContextProvider } from "./composables/contextProviders/defaultContextProvider";
 import { buildVersionChecker, isChunkLoadError } from "./utils/buildVersionChecker";
 import { queryClient, setMutationNotifier } from "./composables/query/queryClient";
 import { toast } from "@/lib/feedback/Toast/useToast";

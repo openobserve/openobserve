@@ -13,12 +13,13 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { reactive, ref, type Ref, nextTick } from "vue";
+import { reactive, ref, toRaw, type Ref, nextTick } from "vue";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { gt, raw, type I18nText } from "@/types/i18n";
 import type { SearchRequestPayload, ParsedSQLResult } from "@/ts/interfaces";
 import { resetTransient } from "@/utils/logs/transientSearchKeys";
+import { snapshotQueryResults } from "@/utils/logs/queryResultsSnapshot";
 import type { FreeTextBlocked, FreeTextDecorations } from "@/composables/useLogs/freeTextSearch";
 import type { PageLoad, PageRequest } from "@/utils/pageCrossing";
 import {
@@ -334,10 +335,12 @@ export const searchState = () => {
       );
       resetTransient(searchObj as unknown as Record<string, unknown>);
 
+      const { queryResults: savedResults, ...savedData } = toRaw(state.data);
+
       // Initialize data with default histogram structure
       searchObj.data = JSON.parse(
         JSON.stringify({
-          ...JSON.parse(JSON.stringify(state.data)),
+          ...savedData,
           queryResults: {},
           sortedQueryResults: [],
           histogram: {
@@ -361,7 +364,7 @@ export const searchState = () => {
       await nextTick();
 
       // Restore cached query results and histogram data
-      searchObj.data.queryResults = JSON.parse(JSON.stringify(state.data.queryResults));
+      searchObj.data.queryResults = snapshotQueryResults(savedResults);
       searchObj.data.sortedQueryResults = JSON.parse(JSON.stringify(state.data.sortedQueryResults));
       searchObj.data.resultGrid.pageRequest = null;
       searchObj.data.resultGrid.pageLoad = null;

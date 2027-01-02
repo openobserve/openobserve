@@ -23,6 +23,7 @@ import { announcementKeys } from "@/services/announcements.querykeys";
 import { raw, type I18nText } from "@/types/i18n";
 import type { BannerColors, BannerTextSize } from "@/utils/announcementAppearance";
 import { orderBanners, type BannerVariantName } from "@/utils/announcementOrder";
+import { setVisibleInterval } from "@/utils/visibleInterval";
 
 export type BannerVariant = BannerVariantName;
 
@@ -129,7 +130,7 @@ export function useAnnouncementBanners() {
 
   /** Re-evaluates the window filter when a boundary passes, since `Date.now()` is not reactive. */
   const nowTick = ref(0);
-  let pollTimer: ReturnType<typeof setInterval> | undefined;
+  let stopPolling: (() => void) | undefined;
   let boundaryTimer: ReturnType<typeof setTimeout> | undefined;
 
   const isEnterprise = computed(() => config.isEnterprise === "true");
@@ -252,7 +253,7 @@ export function useAnnouncementBanners() {
 
   const start = () => {
     void fetchBanners();
-    pollTimer = setInterval(() => void fetchBanners(), POLL_INTERVAL_MS);
+    stopPolling = setVisibleInterval(() => void fetchBanners(), POLL_INTERVAL_MS);
   };
 
   // Switching orgs changes which banners apply, so refetch rather than carrying
@@ -269,7 +270,7 @@ export function useAnnouncementBanners() {
   });
 
   onScopeDispose(() => {
-    if (pollTimer) clearInterval(pollTimer);
+    stopPolling?.();
     clearBoundaryTimer();
     unsubscribeWrites();
   });

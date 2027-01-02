@@ -81,6 +81,7 @@ import { useI18nTyped } from "@/types/i18n";
 import { refreshMessage } from "@/utils/licenseRefresh";
 import type { RefreshResult } from "@/ts/interfaces/licenseRefresh";
 import { copyToClipboard } from "@/utils/clipboard";
+import { setVisibleInterval } from "@/utils/visibleInterval";
 import {
   activeSearchUnblock,
   DAY_US,
@@ -224,18 +225,18 @@ watch(
   },
 );
 
-let pollTimer: ReturnType<typeof setInterval> | undefined;
+let stopTimer: (() => void) | undefined;
 
 const stopPolling = () => {
-  if (pollTimer !== undefined) clearInterval(pollTimer);
-  pollTimer = undefined;
+  stopTimer?.();
+  stopTimer = undefined;
 };
 
 watch(
   isPaused,
   (paused) => {
     stopPolling();
-    if (paused) pollTimer = setInterval(reloadLicenseState, LICENSE_BANNER_POLL_MS);
+    if (paused) stopTimer = setVisibleInterval(reloadLicenseState, LICENSE_BANNER_POLL_MS);
   },
   { immediate: true },
 );

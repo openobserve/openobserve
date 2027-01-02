@@ -108,9 +108,6 @@ const TOOLTIP_MAX_SERIES = 10;
 /** Upper bound even on a huge panel, so a label-less query like `up` cannot build thousands of overlays. */
 export const METRIC_MAX_CELLS = 50;
 
-let moment: any;
-let momentInitialized = false;
-
 interface PromQLMetricResult {
   metric?: Record<string, string>;
   value?: [number, string];
@@ -156,16 +153,6 @@ interface PromQLMetricCell {
   renderItem?: (params: MetricRenderParams) => unknown;
   _metricLayout?: Record<string, number | boolean>;
 }
-
-const importMoment = async () => {
-  if (!momentInitialized) {
-    const momentModule: any = await import("moment");
-    moment = momentModule.default;
-    momentInitialized = true;
-  }
-
-  return moment;
-};
 
 export type SeriesRole = "primary" | "shifted" | "forecast";
 
@@ -437,8 +424,6 @@ export const convertPromQLData = async (
   const showGridlines =
     panelSchema?.config?.show_gridlines !== undefined ? panelSchema.config.show_gridlines : true;
   const gridLineStyle = getGridLineStyle(store.state.theme);
-
-  await importMoment();
 
   // if no data than return it; with a time shift only a previous period may have data
   if (!Array.isArray(searchQueryData) || !searchQueryData.some(Boolean) || !panelSchema) {
@@ -1658,8 +1643,6 @@ export const convertPromQLData = async (
       },
     };
   }
-
-  moment = null;
 
   // allowed to zoom, only if timeseries
   options.toolbox.show = options.toolbox.show && isTimeSeriesFlag;

@@ -464,6 +464,18 @@ describe("SessionViewer.vue", () => {
     });
   });
 
+  it("cancels its running searches when it unmounts", () => {
+    vi.mocked(searchService.search).mockClear();
+    vi.mocked(searchService.search).mockReturnValueOnce(new Promise(() => {}));
+    const pending = mountSessionViewer(router);
+    return vi.waitFor(() => {
+      const signal = (vi.mocked(searchService.search).mock.calls[0]?.[0] as any)?.signal;
+      expect(signal).toBeInstanceOf(AbortSignal);
+      pending.unmount();
+      expect(signal.aborted).toBe(true);
+    });
+  });
+
   describe("session_replay_played analytics", () => {
     const emitState = (state: string) =>
       wrapper.findComponent('[data-test="stub-video-player"]').vm.$emit("playback-state", state);

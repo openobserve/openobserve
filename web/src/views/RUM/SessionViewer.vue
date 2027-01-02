@@ -819,8 +819,11 @@ const selectedEvent = ref<any>({});
 const selectedRawEvent = ref<any>({});
 const rawEventsMap = ref<Map<string, any>>(new Map());
 
+const viewAbort = new AbortController();
+
 onBeforeUnmount(() => {
   cancelled = true;
+  viewAbort.abort();
   if (serverRetryTimer) clearTimeout(serverRetryTimer);
   serverRetryTimer = null;
   if (imageRetryTimer) clearTimeout(imageRetryTimer);
@@ -906,6 +909,7 @@ async function loadEventsOnlySession(): Promise<"found" | "missing" | "failed"> 
           },
         },
         page_type: "logs",
+        signal: viewAbort.signal,
       },
       "RUM",
     );
@@ -1048,6 +1052,7 @@ const searchWithRetry = (req: any, options: RetryOptions = { isCancelled: () => 
           org_identifier: store.state.selectedOrganization.identifier,
           query: req,
           page_type: "logs",
+          signal: viewAbort.signal,
         },
         "RUM",
       ),

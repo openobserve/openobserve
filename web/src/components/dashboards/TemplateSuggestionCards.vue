@@ -26,8 +26,10 @@ import { useRouter } from "vue-router";
 import { raw, useI18nTyped } from "@/types/i18n";
 import dashboardsService from "@/services/dashboards";
 import analytics from "@/services/product_analytics";
-import dashboardJson from "@/assets/dashboards/host_metrics.dashboard.json";
-import { importHostMetricsDashboard } from "@/composables/useHostMetricsDashboard";
+import {
+  HOST_METRICS_DASHBOARD_TITLE,
+  importHostMetricsDashboard,
+} from "@/composables/useHostMetricsDashboard";
 import { useWorkloadDetection } from "@/composables/useWorkloadDetection";
 import {
   useDashboardGallery,
@@ -66,7 +68,7 @@ const orgId = computed(() => store.state.selectedOrganization?.identifier ?? "")
 const hostsDetected = computed(() => detection.states.value.hosts === "detected");
 
 const GALLERY_CARD_LIMIT = 6;
-const HOST_METRICS_TITLE = dashboardJson.title;
+const HOST_METRICS_TITLE = HOST_METRICS_DASHBOARD_TITLE;
 const galleryOpened = ref(false);
 
 const cardBadged = (dashboard: GalleryDashboard) =>
@@ -101,6 +103,14 @@ const browseAll = async () => {
 // ── Host Metrics card — bundled JSON, works offline ─────────────────────────
 const importing = ref(false);
 const replaceTarget = ref<{ dashboardId: string } | null>(null);
+let cachedHostMetricsDashboard: Promise<{ default: Record<string, unknown> }> | null = null;
+const loadHostMetricsDashboard = () =>
+  (cachedHostMetricsDashboard ??= import("@/assets/dashboards/host_metrics.dashboard.json").catch(
+    (error) => {
+      cachedHostMetricsDashboard = null;
+      throw error;
+    },
+  ));
 
 const goToDashboard = (dashboardId: string) => {
   router.push({
@@ -129,6 +139,7 @@ const onHostMetricsClick = async () => {
       goToDashboard(result.dashboardId);
     } else {
       // The upgrade path off the old buggy 13-panel import — replace only behind this explicit confirm.
+      loadHostMetricsDashboard().catch(() => {});
       replaceTarget.value = { dashboardId: result.dashboardId };
     }
   } finally {
@@ -141,6 +152,8 @@ const confirmReplace = async () => {
   if (!target) return;
   replaceTarget.value = null;
   try {
+    // Loaded before the delete, so a failed chunk cannot leave the org without the dashboard.
+    const { default: dashboardJson } = await loadHostMetricsDashboard();
     await dashboardsService.delete(orgId.value, target.dashboardId, "default");
     // The AWS-tile mechanics: let the delete settle before re-creating.
     await new Promise((resolve) => setTimeout(resolve, 500));

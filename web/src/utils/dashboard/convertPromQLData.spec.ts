@@ -74,16 +74,6 @@ vi.mock("@/utils/dashboard/getAnnotationsData", () => ({
   })),
 }));
 
-// Mock moment import
-vi.mock("moment", () => {
-  const momentMock = vi.fn(() => ({
-    toISOString: vi.fn(() => "2023-12-25T10:00:00.000Z"),
-  }));
-  return {
-    default: momentMock,
-  };
-});
-
 describe("Convert PromQL Data Utils", () => {
   let mockStore: any;
   let mockChartPanelRef: any;
