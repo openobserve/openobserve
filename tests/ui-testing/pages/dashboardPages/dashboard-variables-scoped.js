@@ -26,6 +26,10 @@ import {
   hasErrorNotification,
 } from "./dashboard-stream-field-utils.js";
 
+const isSearchStream = (req) => req.url().includes("_search_stream");
+const isClearCacheSearch = (req) => isSearchStream(req) && req.url().includes("clear_cache=true");
+export const isPromQLQueryRange = (req) => req.url().includes("/prometheus/api/v1/query_range");
+
 export default class DashboardVariablesScoped {
   constructor(page) {
     this.page = page;
@@ -2632,7 +2636,7 @@ export default class DashboardVariablesScoped {
    * the matched request URL so the caller can assert the cache flag.
    * @returns {Promise<URL>}
    */
-  async clickRefreshWithoutCacheAndWaitForClearCache() {
+  async clickRefreshWithoutCacheAndWaitForClearCache(isRequest = isClearCacheSearch) {
     const item = this.getRefreshWithoutCacheMenuItem();
     const openItem = async () => {
       await this.openDashboardRefreshOptions();
@@ -2649,7 +2653,7 @@ export default class DashboardVariablesScoped {
 
     const [request] = await Promise.all([
       this.page.waitForRequest(
-        (req) => req.url().includes("_search_stream") && req.url().includes("clear_cache=true"),
+        (req) => isRequest(req),
         { timeout: 30000 }
       ),
       item.click(),
@@ -2680,7 +2684,7 @@ export default class DashboardVariablesScoped {
    * @param {string} title - Panel title (kebab data-test suffix)
    * @returns {Promise<URL>}
    */
-  async clickPanelRefreshWithoutCacheAndWaitForClearCache(title) {
+  async clickPanelRefreshWithoutCacheAndWaitForClearCache(title, isRequest = isClearCacheSearch) {
     const kebab = this.getPanelKebab(title);
     await kebab.waitFor({ state: "visible", timeout: 15000 });
 
@@ -2699,7 +2703,7 @@ export default class DashboardVariablesScoped {
       }
       const [request] = await Promise.all([
         this.page.waitForRequest(
-          (req) => req.url().includes("_search_stream") && req.url().includes("clear_cache=true"),
+          (req) => isRequest(req),
           { timeout }
         ),
         item.click(),
@@ -2780,11 +2784,11 @@ export default class DashboardVariablesScoped {
    * clear_cache param is absent.
    * @returns {Promise<URL>}
    */
-  async clickDashboardRefreshAndWaitForSearch() {
+  async clickDashboardRefreshAndWaitForSearch(isRequest = isSearchStream) {
     await expect(this.page.locator(SELECTORS.REFRESH_BTN)).toBeEnabled({ timeout: 30000 });
     const [request] = await Promise.all([
       this.page.waitForRequest(
-        (req) => req.url().includes("_search_stream"),
+        (req) => isRequest(req),
         { timeout: 30000 }
       ),
       this.clickDashboardRefresh(),
