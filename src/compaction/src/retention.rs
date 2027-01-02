@@ -378,7 +378,7 @@ pub async fn delete_all(
     stream_type: StreamType,
     stream_name: &str,
 ) -> Result<(), anyhow::Error> {
-    let node = db::compact::retention::get_stream(org_id, stream_type, stream_name, None).await;
+    let node = db::compact::retention::get_stream(org_id, stream_type, stream_name, None).await?;
     if !node.is_empty() && LOCAL_NODE.uuid.ne(&node) && get_node_by_uuid(&node).await.is_some() {
         log::warn!("[COMPACTOR] stream {org_id}/{stream_type}/{stream_name} is deleting by {node}");
         return Ok(()); // not this node, just skip
@@ -457,7 +457,7 @@ pub async fn delete_by_date(
 ) -> Result<(), anyhow::Error> {
     let node =
         db::compact::retention::get_stream(org_id, stream_type, stream_name, Some(date_range))
-            .await;
+            .await?;
     if !node.is_empty() && LOCAL_NODE.uuid.ne(&node) && get_node_by_uuid(&node).await.is_some() {
         log::warn!(
             "[COMPACTOR] stream {org_id}/{stream_type}/{stream_name}/{date_range:?} is deleting by {node}"

@@ -102,7 +102,8 @@ impl NatsDb {
         {
             return Ok((key.to_string(), v));
         }
-        let keys = keys(&bucket, new_key)
+        // Versions of a key are stored at `{key}/{start_dt}`; the slash keeps longer siblings out.
+        let keys = keys(&bucket, &format!("{new_key}/"))
             .await
             .map_err(|e| Error::Message(format!("[NATS:get_key_value] bucket.keys error: {e}")))?;
         if keys.is_empty() {
@@ -269,75 +270,11 @@ impl super::Db for NatsDb {
 
     async fn get(&self, key: &str) -> Result<Bytes> {
         let (bucket, new_key) = get_bucket_by_key(&self.prefix, key).await?;
-        let key = key_encode(new_key);
-        if let Some(v) = bucket
-            .get(&key)
-            .await
-            .map_err(|e| Error::Message(format!("[NATS:get] bucket.get error: {e}")))?
-        {
-            return Ok(v);
-        }
-        let keys = keys(&bucket, new_key)
-            .await
-            .map_err(|e| Error::Message(format!("[NATS:get] bucket.keys error: {e}")))?;
-        if keys.is_empty() {
-            return Err(Error::from(DbError::KeyNotExists(key.to_string())));
-        }
-        let key = keys.last().unwrap();
-        match bucket
-            .get(key)
-            .await
-            .map_err(|e| Error::Message(format!("[NATS:get] bucket.get error: {e}")))?
-        {
-            None => Err(Error::from(DbError::KeyNotExists(key.to_string()))),
-            Some(v) => Ok(v),
-        }
-    }
-
-    /// Exact-key lookup, skipping `get`'s costly `start_dt` prefix-scan fallback.
-    async fn get_if_exists(&self, key: &str) -> Result<Option<Bytes>> {
-        let (bucket, new_key) = get_bucket_by_key(&self.prefix, key).await?;
         bucket
-            .get(&key_encode(new_key))
+            .get(key_encode(new_key))
             .await
-            .map_err(|e| Error::Message(format!("[NATS:get_if_exists] bucket.get error: {e}")))
-    }
-
-    async fn get_with_revision(&self, key: &str) -> Result<Option<(Bytes, u64)>> {
-        let (bucket, new_key) = get_bucket_by_key(&self.prefix, key).await?;
-        let entry = bucket
-            .entry(key_encode(new_key))
-            .await
-            .map_err(|e| Error::Message(format!("[NATS:get_with_revision] {e}")))?;
-        Ok(entry
-            .filter(|entry| entry.operation == jetstream::kv::Operation::Put)
-            .map(|entry| (entry.value, entry.revision)))
-    }
-
-    async fn put_if_revision(
-        &self,
-        key: &str,
-        value: Bytes,
-        revision: Option<u64>,
-    ) -> Result<bool> {
-        let (bucket, new_key) = get_bucket_by_key(&self.prefix, key).await?;
-        let key = key_encode(new_key);
-        match revision {
-            Some(revision) => match bucket.update(&key, value, revision).await {
-                Ok(_) => Ok(true),
-                Err(error) if error.kind() == jetstream::kv::UpdateErrorKind::WrongLastRevision => {
-                    Ok(false)
-                }
-                Err(error) => Err(Error::Message(format!("[NATS:put_if_revision] {error}"))),
-            },
-            None => match bucket.create(&key, value).await {
-                Ok(_) => Ok(true),
-                Err(error) if error.kind() == jetstream::kv::CreateErrorKind::AlreadyExists => {
-                    Ok(false)
-                }
-                Err(error) => Err(Error::Message(format!("[NATS:put_if_revision] {error}"))),
-            },
-        }
+            .map_err(|e| Error::Message(format!("[NATS:get] bucket.get error: {e}")))?
+            .ok_or_else(|| Error::from(DbError::KeyNotExists(key.to_string())))
     }
 
     async fn put(
@@ -401,8 +338,9 @@ impl super::Db for NatsDb {
             Err(e) => Err(e),
             Ok(None) => Ok(()),
             Ok(Some((value, new_value))) => {
+                let write_key = old_key.as_deref().unwrap_or(key);
                 if let Some(value) = value
-                    && let Err(e) = self.put(&old_key.unwrap(), value, need_watch, None).await
+                    && let Err(e) = self.put(write_key, value, need_watch, None).await
                 {
                     if let Err(e) = dist_lock::unlock(&locker).await {
                         log::error!("dist_lock unlock err: {e}");
@@ -477,20 +415,6 @@ impl super::Db for NatsDb {
             }
         }
         Ok(())
-    }
-
-    async fn delete_if_revision(&self, key: &str, revision: u64) -> Result<bool> {
-        let (bucket, new_key) = get_bucket_by_key(&self.prefix, key).await?;
-        match bucket
-            .purge_expect_revision(key_encode(new_key), Some(revision))
-            .await
-        {
-            Ok(()) => Ok(true),
-            Err(error) if error.kind() == jetstream::kv::UpdateErrorKind::WrongLastRevision => {
-                Ok(false)
-            }
-            Err(error) => Err(Error::Message(format!("[NATS:delete_if_revision] {error}"))),
-        }
     }
 
     async fn list(&self, prefix: &str) -> Result<HashMap<String, Bytes>> {
@@ -1758,55 +1682,6 @@ mod tests {
             "{err:?}"
         );
         assert!(waiter.try_lock().await.unwrap());
-    }
-
-    #[tokio::test]
-    async fn native_revision_cas_refuses_stale_owner_and_handles_missing_key() {
-        use crate::db::Db;
-        if !live_nats().await {
-            return;
-        }
-        let store = NatsDb::new("service_signals_cas_test");
-        let key = format!("/service_signals/{}", ider::generate());
-        assert!(store.get_with_revision(&key).await.unwrap().is_none());
-        assert!(
-            store
-                .put_if_revision(&key, Bytes::from("100;old"), None)
-                .await
-                .unwrap()
-        );
-        let (_, revision) = store.get_with_revision(&key).await.unwrap().unwrap();
-        assert!(
-            !store
-                .put_if_revision(&key, Bytes::from("0;stale"), None)
-                .await
-                .unwrap()
-        );
-        assert!(
-            store
-                .put_if_revision(&key, Bytes::from("200;new"), Some(revision))
-                .await
-                .unwrap()
-        );
-        assert!(
-            !store
-                .put_if_revision(&key, Bytes::from("150;old"), Some(revision))
-                .await
-                .unwrap()
-        );
-        let (value, next_revision) = store.get_with_revision(&key).await.unwrap().unwrap();
-        assert_eq!(value, Bytes::from("200;new"));
-        assert!(next_revision > revision);
-        store.delete(&key, false, false, None).await.unwrap();
-        assert!(store.get_with_revision(&key).await.unwrap().is_none());
-        assert!(
-            store
-                .put_if_revision(&key, Bytes::from("300;new"), None)
-                .await
-                .unwrap()
-        );
-        store.delete(&key, false, false, None).await.unwrap();
-        println!("native NATS revision fencing executed");
     }
 
     #[test]
