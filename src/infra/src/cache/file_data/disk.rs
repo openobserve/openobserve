@@ -115,6 +115,10 @@ static METRICS_RESULT_CACHE_EVICT_HOOK: OnceLock<fn(Vec<String>)> = OnceLock::ne
 
 static TRASH_ID: AtomicUsize = AtomicUsize::new(0);
 
+/// Shared to place a file, exclusive to remove empty directories under `files/`.
+/// Taken after a bucket lock and never held across an await, so it cannot stall a bucket.
+static TREE_LOCK: RwLock<()> = RwLock::const_new(());
+
 /// Temp files whose write fails partway, to drive the cleanup path in tests.
 #[cfg(test)]
 static FAIL_TMP_WRITES: Lazy<std::sync::Mutex<std::collections::HashSet<String>>> =
@@ -149,6 +153,8 @@ struct EvictionCleanup {
     metrics_files: Vec<String>,
     trash_files: Vec<String>,
     public_dashboards: Vec<String>,
+    files_dir: String,
+    data_files: Vec<String>,
 }
 
 /// While held, the file's disk cache bucket cannot evict, so the file stays on disk.
@@ -194,12 +200,15 @@ impl Drop for EvictionCleanup {
         if self.metrics_files.is_empty()
             && self.trash_files.is_empty()
             && self.public_dashboards.is_empty()
+            && self.data_files.is_empty()
         {
             return;
         }
         let metrics_files = std::mem::take(&mut self.metrics_files);
         let trash_files = std::mem::take(&mut self.trash_files);
         let public_dashboards = std::mem::take(&mut self.public_dashboards);
+        let files_dir = std::mem::take(&mut self.files_dir);
+        let data_files = std::mem::take(&mut self.data_files);
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
             log::error!(
                 "File disk cache eviction cleanup dropped outside a runtime, index entries may be stale"
@@ -211,6 +220,14 @@ impl Drop for EvictionCleanup {
                 && let Some(hook) = METRICS_RESULT_CACHE_EVICT_HOOK.get()
             {
                 hook(metrics_files);
+            }
+            // the whole batch already left its directories, so one attempt per directory is enough
+            let data_dirs: std::collections::HashSet<&Path> = data_files
+                .iter()
+                .filter_map(|data_file| Path::new(data_file).parent())
+                .collect();
+            for dir in data_dirs {
+                remove_empty_dirs(Path::new(&files_dir), dir).await;
             }
             for trash_file in trash_files {
                 if let Err(e) = tokio::fs::remove_file(&trash_file).await
@@ -332,6 +349,7 @@ impl FileData {
         tmp_file: &str,
         data_size: usize,
     ) -> Result<(), anyhow::Error> {
+        let tree = TREE_LOCK.read().await;
         let Some(file_path) = self.safe_file_path(file) else {
             _ = std::fs::remove_file(tmp_file);
             return Err(anyhow::anyhow!(
@@ -339,6 +357,7 @@ impl FileData {
                 self.file_type,
             ));
         };
+        drop(tree);
         if self.cur_size + data_size >= self.max_size {
             log::info!(
                 "[CacheType:{}] File disk cache is full, can't cache extra {data_size} bytes",
@@ -362,6 +381,7 @@ impl FileData {
         }
 
         // rename tmp file to real file
+        let tree = TREE_LOCK.read().await;
         let file_ops_start = std::time::Instant::now();
         std::fs::create_dir_all(Path::new(&file_path).parent().unwrap())?;
         // sync on purpose: the rename and the set_size index insert must be one uncancellable poll
@@ -371,6 +391,7 @@ impl FileData {
                 self.file_type,
             )
         })?;
+        drop(tree);
         let file_ops_took = file_ops_start.elapsed().as_millis() as usize;
         if file_ops_took > 100 {
             log::info!(
@@ -405,6 +426,7 @@ impl FileData {
         let mut release_size = 0;
         let mut move_failures = 0;
         let mut cleanup = EvictionCleanup::default();
+        cleanup.files_dir = self.get_file_path("files");
         loop {
             let item = self.data.remove();
             if item.is_none() {
@@ -445,6 +467,8 @@ impl FileData {
                 cleanup.metrics_files.push(key);
             } else if key.starts_with(PUBLIC_DASHBOARDS_PREFIX) {
                 cleanup.public_dashboards.push(key);
+            } else if key.starts_with("files/") {
+                cleanup.data_files.push(file_path);
             }
 
             if release_size >= need_release_size {
@@ -1030,12 +1054,19 @@ pub async fn remove(file: &str) -> Result<(), anyhow::Error> {
         RESULT_FILES[idx].write().await
     };
     let outcome = files.remove(file).await;
+    let vacated = (file.starts_with("files/") && matches!(outcome, RemoveOutcome::Removed(_)))
+        .then(|| (files.get_file_path("files"), files.get_file_path(file)));
     drop(files);
     if let RemoveOutcome::Removed(Some(trash_file)) = outcome
         && let Err(e) = tokio::fs::remove_file(&trash_file).await
         && e.kind() != std::io::ErrorKind::NotFound
     {
         log::error!("File disk cache remove trash file {trash_file} error: {e}");
+    }
+    if let Some((files_dir, file_path)) = vacated
+        && let Some(dir) = Path::new(&file_path).parent()
+    {
+        remove_empty_dirs(Path::new(&files_dir), dir).await;
     }
     Ok(())
 }
@@ -1158,11 +1189,13 @@ async fn load(
 ) -> Result<(), anyhow::Error> {
     let mut entries = tokio::fs::read_dir(&scan_dir).await?;
     let mut metrics_cache: Vec<String> = Vec::new();
+    let mut is_empty = true;
     loop {
         match entries.next_entry().await {
             Err(e) => return Err(e.into()),
             Ok(None) => break,
             Ok(Some(f)) => {
+                is_empty = false;
                 let fp = match tokio::fs::canonicalize(f.path()).await {
                     Ok(p) => p,
                     Err(e) => {
@@ -1313,6 +1346,9 @@ async fn load(
 
     // write all data from metrics_cache to QUERY_METRICS_CACHE
     METRICS_RESULT_CACHE.write().await.extend(metrics_cache);
+    if is_empty {
+        remove_empty_dirs(&root_dir.join("files"), scan_dir).await;
+    }
     Ok(())
 }
 
@@ -1545,6 +1581,28 @@ async fn remove_legacy_files(files: Vec<PathBuf>) {
                 "Failed to remove legacy cache file: {}, error: {e}",
                 fp.display()
             );
+        }
+    }
+}
+
+/// Removes `dir` and each ancestor this leaves empty, stopping below `files_dir`.
+async fn remove_empty_dirs(files_dir: &Path, dir: &Path) {
+    use std::io::ErrorKind::{AlreadyExists, DirectoryNotEmpty, NotFound};
+    if !dir.starts_with(files_dir) {
+        return;
+    }
+    let _tree = TREE_LOCK.write().await;
+    for cur in dir.ancestors().take_while(|p| *p != files_dir) {
+        // remove_dir fails atomically on a non-empty dir, so no emptiness check is needed
+        if let Err(e) = std::fs::remove_dir(cur) {
+            // POSIX lets a non-empty directory fail with EEXIST as well as ENOTEMPTY
+            if !matches!(e.kind(), DirectoryNotEmpty | AlreadyExists | NotFound) {
+                log::warn!(
+                    "File disk cache remove empty dir {} error: {e}",
+                    cur.display()
+                );
+            }
+            break;
         }
     }
 }
@@ -2739,5 +2797,109 @@ mod tests {
         );
         assert_eq!(indexed_size(&key).await, Some(12));
         public_dashboards_evict(&key).await.unwrap();
+    }
+
+    /// Polls for an effect of the detached eviction cleanup task, which leaves no handle to join.
+    async fn wait_until(done: impl Fn() -> bool) {
+        let poll = async {
+            while !done() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(5), poll)
+            .await
+            .expect("the eviction cleanup did not get there");
+    }
+
+    #[tokio::test]
+    async fn gc_removes_the_directories_an_evicted_data_file_leaves_empty() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut file_data = temp_root_file_data(&tmp);
+        let root = PathBuf::from(&file_data.root_dir);
+        let hour = "files/org/logs/s/2026/01/01/00";
+        std::fs::create_dir_all(root.join(hour)).unwrap();
+        for name in ["a.parquet", "b.parquet"] {
+            let key = format!("{hour}/{name}");
+            std::fs::write(root.join(&key), b"x").unwrap();
+            file_data.set_size(&key, 1).await.unwrap();
+        }
+
+        file_data.gc(1).await;
+        // the cleanup unlinks the trash after it pruned, so an empty trash means the prune ran
+        wait_until(|| std::fs::read_dir(root.join("trash")).unwrap().count() == 0).await;
+        assert!(!root.join(hour).join("a.parquet").exists());
+        assert!(root.join(hour).join("b.parquet").exists());
+
+        file_data.gc(1).await;
+        wait_until(|| !root.join("files/org").exists()).await;
+        assert!(root.join("files").exists());
+        assert!(root.join("trash").exists());
+    }
+
+    #[tokio::test]
+    async fn remove_prunes_the_directories_of_a_data_file_and_keeps_those_of_a_result() {
+        let org = config::ider::ksuid();
+        let data_key = format!("files/{org}/logs/s/2026/01/01/00/a.parquet");
+        let result_key = format!("results/{org}/logs/s/hash/1000_2000_0_0.json");
+        let result_dir = get_file_path(&format!("results/{org}/logs/s/hash")).unwrap();
+        for key in [&data_key, &result_key] {
+            set(key, Bytes::from_static(b"x")).await.unwrap();
+            assert!(Path::new(&get_file_path(key).unwrap()).exists());
+            remove(key).await.unwrap();
+            assert!(!Path::new(&get_file_path(key).unwrap()).exists());
+        }
+
+        assert!(!Path::new(&get_file_path(&format!("files/{org}")).unwrap()).exists());
+        assert!(Path::new(&result_dir).exists());
+        std::fs::remove_dir_all(get_file_path(&format!("results/{org}")).unwrap()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn set_waits_for_a_directory_removal_and_then_places_the_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut file_data = temp_root_file_data(&tmp);
+        let key = "files/org/logs/s/2026/01/01/00/a.parquet";
+        let file_path = file_data.get_file_path(key);
+        let hour_dir = Path::new(&file_path).parent().unwrap();
+        std::fs::create_dir_all(hour_dir).unwrap();
+        // staged inside the temp root, so the rename never crosses a file system
+        let tmp_file = format!("{}a.tmp", file_data.root_dir);
+        std::fs::write(&tmp_file, b"data").unwrap();
+
+        let removal = TREE_LOCK.write().await;
+        let mut set = std::pin::pin!(file_data.set(key, &tmp_file, 4));
+        assert!(futures::poll!(set.as_mut()).is_pending());
+        // the lock is FIFO: this removal queues behind the path check and ahead of the rename
+        let mut next_removal = std::pin::pin!(TREE_LOCK.write());
+        assert!(futures::poll!(next_removal.as_mut()).is_pending());
+        drop(removal);
+        // both are polled: another test queued ahead delays `set`'s first permit, and unpolled
+        // it would keep that permit while this removal waits for it
+        let removal = match futures::future::select(set.as_mut(), next_removal).await {
+            futures::future::Either::Right((removal, _)) => removal,
+            futures::future::Either::Left(_) => panic!("set finished before the queued removal"),
+        };
+        assert!(!Path::new(&file_path).exists());
+        std::fs::remove_dir(hour_dir).unwrap();
+        drop(removal);
+
+        set.await.unwrap();
+        assert!(Path::new(&file_path).exists());
+    }
+
+    #[tokio::test]
+    async fn load_removes_the_empty_directories_under_files_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tokio::fs::canonicalize(tmp.path()).await.unwrap();
+        let data_dir = "files/empty_scan_org/logs/s/2026/01/01/00";
+        let result_dir = "results/empty_scan_org/logs/s/hash";
+        std::fs::create_dir_all(root.join(data_dir)).unwrap();
+        std::fs::create_dir_all(root.join(result_dir)).unwrap();
+
+        load(&root, &root, &mut Vec::new()).await.unwrap();
+
+        assert!(root.join("files").exists());
+        assert!(!root.join("files/empty_scan_org").exists());
+        assert!(root.join(result_dir).exists());
     }
 }
