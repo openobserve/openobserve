@@ -1903,6 +1903,24 @@ pub async fn list_alert_groups(
     })
 }
 
+/// Optional inclusive `start_time` / `end_time` bounds in microseconds.
+fn parse_time_bounds(
+    query: &HashMap<String, String>,
+) -> Result<(Option<i64>, Option<i64>), String> {
+    let parse = |name: &str| {
+        query
+            .get(name)
+            .map(|v| v.parse::<i64>())
+            .transpose()
+            .map_err(|_| format!("{name} must be an integer microsecond timestamp"))
+    };
+    let (start, end) = (parse("start_time")?, parse("end_time")?);
+    if start.zip(end).is_some_and(|(s, e)| s > e) {
+        return Err("start_time must not be after end_time".to_string());
+    }
+    Ok((start, end))
+}
+
 /// ListAlertGroupTransitions
 #[utoipa::path(
     get,
@@ -1920,9 +1938,12 @@ pub async fn list_alert_groups(
         ("alert_id" = String, Path, description = "Alert ID"),
         ("group_key" = Option<String>, Query, description = "Restrict to one group. Omit for every group."),
         ("limit" = Option<u64>, Query, description = "Max rows (default 100, max 1000)"),
+        ("start_time" = Option<i64>, Query, description = "Only transitions at or after this time (Unix microseconds)"),
+        ("end_time" = Option<i64>, Query, description = "Only transitions at or before this time (Unix microseconds)"),
       ),
     responses(
         (status = 200, description = "Success",  content_type = "application/json", body = inline(ListAlertGroupTransitionsResponseBody)),
+        (status = 400, description = "BadRequest", content_type = "application/json", body = ()),
         (status = 404, description = "NotFound", content_type = "application/json", body = ()),
     ),
     extensions(
@@ -1937,6 +1958,10 @@ pub async fn list_alert_group_transitions(
 ) -> Response {
     let Ok(ksuid) = Ksuid::from_str(&alert_id) else {
         return MetaHttpResponse::not_found(format!("invalid alert id {alert_id}"));
+    };
+    let (start_time, end_time) = match parse_time_bounds(&query) {
+        Ok(bounds) => bounds,
+        Err(msg) => return MetaHttpResponse::bad_request(msg),
     };
     let client = get_orm_client_ro().await;
     let _alert = match alert::get_by_id(client, &org_id, ksuid).await {
@@ -1967,7 +1992,11 @@ pub async fn list_alert_group_transitions(
         .unwrap_or(100)
         .clamp(1, 1000);
 
-    match infra::table::alert_states::list_transitions_filtered(&alert_id, group_key, limit).await {
+    match infra::table::alert_states::list_transitions_filtered(
+        &alert_id, group_key, start_time, end_time, limit,
+    )
+    .await
+    {
         Ok(transitions) => MetaHttpResponse::json(ListAlertGroupTransitionsResponseBody {
             list: transitions
                 .into_iter()
@@ -5192,6 +5221,28 @@ mod tests {
     use config::meta::alerts::{QueryCondition, QueryType};
     use openobserve_core::alerts::alert::AlertError;
     use svix_ksuid::KsuidLike;
+
+    #[test]
+    fn time_bounds_are_optional_integers_in_order() {
+        let parse = |pairs: &[(&str, &str)]| {
+            super::parse_time_bounds(
+                &pairs
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect(),
+            )
+        };
+        assert_eq!(parse(&[]), Ok((None, None)));
+        assert_eq!(parse(&[("start_time", "5")]), Ok((Some(5), None)));
+        assert_eq!(parse(&[("end_time", "5")]), Ok((None, Some(5))));
+        assert_eq!(
+            parse(&[("start_time", "5"), ("end_time", "5")]),
+            Ok((Some(5), Some(5)))
+        );
+        assert!(parse(&[("start_time", "6"), ("end_time", "5")]).is_err());
+        assert!(parse(&[("start_time", "1.5")]).is_err());
+        assert!(parse(&[("end_time", "")]).is_err());
+    }
 
     use super::{
         BulkDeleteRequest, GetAlertResponseBody, HashMap, Headers, Json, Ksuid,

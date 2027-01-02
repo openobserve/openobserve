@@ -1309,7 +1309,7 @@ pub async fn list_transitions(
     alert_id: &str,
     limit: u64,
 ) -> Result<Vec<StateTransition>, errors::Error> {
-    list_transitions_filtered(alert_id, None, limit).await
+    list_transitions_filtered(alert_id, None, None, None, limit).await
 }
 
 /// Transitions for one alert, newest first, optionally scoped to one group
@@ -1321,13 +1321,33 @@ pub async fn list_transitions(
 pub async fn list_transitions_filtered(
     alert_id: &str,
     group_key: Option<&str>,
+    from: Option<i64>,
+    to: Option<i64>,
     limit: u64,
 ) -> Result<Vec<StateTransition>, errors::Error> {
     let client = get_orm_client_ro().await;
+    list_transitions_filtered_with(client, alert_id, group_key, from, to, limit).await
+}
+
+/// [`list_transitions_filtered`] against a caller-supplied connection.
+pub async fn list_transitions_filtered_with<C: sea_orm::ConnectionTrait>(
+    client: &C,
+    alert_id: &str,
+    group_key: Option<&str>,
+    from: Option<i64>,
+    to: Option<i64>,
+    limit: u64,
+) -> Result<Vec<StateTransition>, errors::Error> {
     let mut query = alert_state_transitions::Entity::find()
         .filter(alert_state_transitions::Column::AlertId.eq(alert_id));
     if let Some(key) = group_key {
         query = query.filter(alert_state_transitions::Column::GroupKey.eq(key));
+    }
+    if let Some(from) = from {
+        query = query.filter(alert_state_transitions::Column::At.gte(from));
+    }
+    if let Some(to) = to {
+        query = query.filter(alert_state_transitions::Column::At.lte(to));
     }
     Ok(query
         .order_by_desc(alert_state_transitions::Column::At)
@@ -2649,6 +2669,27 @@ mod tests {
         write_transition(db, update.transition.as_ref().unwrap())
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn transitions_are_filtered_by_optional_inclusive_bounds_newest_first() {
+        let db = db().await;
+        for at in 1..=5 {
+            insert_transition(&db, "a1", "g", at).await;
+        }
+        for (from, to, limit, expected) in [
+            (None, None, 10, vec![5, 4, 3, 2, 1]),
+            (Some(2), Some(4), 10, vec![4, 3, 2]),
+            (Some(4), None, 10, vec![5, 4]),
+            (None, Some(2), 10, vec![2, 1]),
+            (Some(2), Some(4), 2, vec![4, 3]),
+        ] {
+            let rows = list_transitions_filtered_with(&db, "a1", None, from, to, limit)
+                .await
+                .unwrap();
+            let ats: Vec<_> = rows.iter().map(|t| t.at).collect();
+            assert_eq!(ats, expected, "{from:?}..{to:?} limit {limit}");
+        }
     }
 
     #[tokio::test]
