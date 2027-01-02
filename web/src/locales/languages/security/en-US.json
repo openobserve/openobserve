@@ -1694,7 +1694,7 @@
       "versionCount": "{n} version | {n} versions",
       "refresh": "Refresh",
       "retry": "Retry",
-      "openSources": "Open Data Sources",
+      "openSources": "Open data sources",
       "loadError": "Couldn't load vulnerabilities",
       "loadErrorHint": "The scan results could not be read. Try again in a moment.",
       "goneError": "Couldn't load what was not seen for 48 hours",
@@ -1711,11 +1711,11 @@
       "notFound": "{name} was not reported in the last 14 days",
       "none": {
         "title": "No scan results yet",
-        "hint": "Send Trivy results to any log stream, then attach the Trivy pack to it in Data Sources. Results that arrive after that show here."
+        "hint": "Send Trivy results to any log stream, then attach the Trivy pack to it in Data sources. Results that arrive after that show here."
       },
       "quiet": {
         "title": "No scan results in the last 14 days",
-        "hint": "Only results that arrive after the Trivy pack is attached show here. Check in Data Sources that your scanner still sends them."
+        "hint": "Only results that arrive after the Trivy pack is attached show here. Check in Data sources that your scanner still sends them."
       },
       "noCveMatch": "No CVEs match",
       "noCves": "No CVEs reported",
@@ -2170,7 +2170,7 @@
       }
     },
     "sources": {
-      "title": "Data Sources",
+      "title": "Data sources",
       "subtitle": "Attach an OCSF pack to normalize a stream at ingest, or include it as a security source as-is.",
       "colStream": "Stream",
       "colSourceType": "Source type",
@@ -2253,7 +2253,7 @@
       "ueba": "UEBA",
       "mitre": "MITRE ATT&CK",
       "content": "Content",
-      "sources": "Sources"
+      "sources": "Data"
     },
     "sigma": {
       "notSupported": "Not supported: {fields}",

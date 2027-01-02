@@ -1683,7 +1683,7 @@ const useRoutes = () => {
               path: "security/sources",
               name: "securitySources",
               component: () => import("@/views/Security/SecuritySources.vue"),
-              meta: { title: "Data Sources" },
+              meta: { title: "Data sources" },
             },
             {
               path: "security/content",
