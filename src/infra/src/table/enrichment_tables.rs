@@ -13,9 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::collections::BTreeMap;
+
 use config::{
     meta::stream::{EnrichmentTableMetaStreamStats, StreamType},
-    utils::time::{BASE_TIME, now_micros},
+    utils::time::{BASE_TIME, DAY_MICRO_SECS, now_micros},
 };
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, FromQueryResult, Order,
@@ -31,6 +33,9 @@ use crate::{
 };
 
 pub const ENRICHMENT_TABLE_META_STREAM_STATS_KEY: &str = "/enrichment_table_meta_stream_stats";
+
+/// Ids per delete statement, well under the bind limit of the database.
+const DELETE_ID_CHUNK: usize = 1000;
 
 /// Get the earliest searchable timestamp for an enrichment table.
 pub async fn get_start_time(org_id: &str, name: &str) -> i64 {
@@ -50,6 +55,7 @@ pub async fn get_start_time(org_id: &str, name: &str) -> i64 {
 
 #[derive(FromQueryResult, Debug, Serialize, Deserialize)]
 pub struct EnrichmentTableRecord {
+    pub id: i64,
     pub org: String,
     pub name: String,
     pub data: Vec<u8>,
@@ -65,12 +71,22 @@ pub struct EnrichmentTableOrgName {
 impl EnrichmentTableRecord {
     pub fn new(org: &str, name: &str, data: Vec<u8>) -> Self {
         Self {
+            id: 0,
             org: org.to_string(),
             name: name.to_string(),
             data,
             created_at: now_micros(),
         }
     }
+}
+
+/// The rows of some stored batches, and the ids and time range of exactly those batches.
+#[derive(Debug, Default)]
+pub struct EnrichmentTableData {
+    pub rows: Vec<serde_json::Value>,
+    pub ids: Vec<i64>,
+    pub min_ts: i64,
+    pub max_ts: i64,
 }
 
 /// A guarded table's fence row locked by an open transaction, so a takeover waits for its commit.
@@ -238,6 +254,25 @@ pub async fn delete(org: &str, table_name: &str) -> Result<(), errors::Error> {
     Ok(())
 }
 
+/// Deletes the batches with these ids; false, with nothing deleted, when one is already gone.
+pub async fn delete_all_by_ids(ids: &[i64]) -> Result<bool, errors::Error> {
+    let txn = get_orm_client_rw().await.begin().await?;
+    let mut deleted = 0;
+    for chunk in ids.chunks(DELETE_ID_CHUNK) {
+        deleted += Entity::delete_many()
+            .filter(Column::Id.is_in(chunk.iter().copied()))
+            .exec(&txn)
+            .await?
+            .rows_affected;
+    }
+    if deleted != ids.len() as u64 {
+        txn.rollback().await?;
+        return Ok(false);
+    }
+    txn.commit().await?;
+    Ok(true)
+}
+
 /// A guarded table's row write, committed only while the `kv_store` fence row holds `token`.
 pub async fn write_fenced(
     org: &str,
@@ -297,6 +332,7 @@ pub async fn get_by_org_and_name_with_end_time(
     let client = get_orm_client_ro().await;
     let mut query = Entity::find()
         .select_only()
+        .column(Column::Id)
         .column(Column::Org)
         .column(Column::Name)
         .column(Column::Data)
@@ -341,14 +377,34 @@ pub async fn get_data_by_org_and_name(
         if max_ts == 0 || record.created_at > max_ts {
             max_ts = record.created_at;
         }
-        match serde_json::from_slice::<serde_json::Value>(&record.data) {
-            Ok(serde_json::Value::Array(items)) => values.extend(items),
-            Ok(data) => log::error!("Invalid enrichment data: {data}"),
-            Err(err) => log::error!("Failed to parse enrichment data: {err}"),
-        }
+        values.extend(rows_in(&record).unwrap_or_default());
     }
 
     Ok((values, min_ts, max_ts))
+}
+
+/// The stored batches of a table that can be parsed, grouped by UTC day, oldest day first.
+pub async fn get_data_by_day(
+    org: &str,
+    table_name: &str,
+) -> Result<Vec<EnrichmentTableData>, errors::Error> {
+    let mut days = BTreeMap::<i64, EnrichmentTableData>::new();
+    for record in get_by_org_and_name(org, table_name).await? {
+        let Some(rows) = rows_in(&record) else {
+            continue;
+        };
+        let ts = record.created_at;
+        let day = days.entry(ts.div_euclid(DAY_MICRO_SECS)).or_default();
+        day.min_ts = if day.ids.is_empty() {
+            ts
+        } else {
+            day.min_ts.min(ts)
+        };
+        day.max_ts = day.max_ts.max(ts);
+        day.rows.extend(rows);
+        day.ids.push(record.id);
+    }
+    Ok(days.into_values().collect())
 }
 
 /// Read the last successfully written meta-stream statistics for an enrichment table.
@@ -445,6 +501,7 @@ pub async fn get_by_org(org: &str) -> Result<Vec<EnrichmentTableRecord>, errors:
     let client = get_orm_client_ro().await;
     let records = Entity::find()
         .select_only()
+        .column(Column::Id)
         .column(Column::Org)
         .column(Column::Name)
         .column(Column::Data)
@@ -608,6 +665,21 @@ fn has_fields(value: &[u8]) -> bool {
     latest.is_some_and(|schema| !schema.fields().is_empty())
 }
 
+/// The rows of a batch, or `None` with a logged error when it cannot be parsed.
+fn rows_in(record: &EnrichmentTableRecord) -> Option<Vec<serde_json::Value>> {
+    match serde_json::from_slice::<serde_json::Value>(&record.data) {
+        Ok(serde_json::Value::Array(items)) => Some(items),
+        Ok(data) => {
+            log::error!("Invalid enrichment data: {data}");
+            None
+        }
+        Err(err) => {
+            log::error!("Failed to parse enrichment data: {err}");
+            None
+        }
+    }
+}
+
 async fn records_in<C: ConnectionTrait>(
     conn: &C,
     org: &str,
@@ -615,6 +687,7 @@ async fn records_in<C: ConnectionTrait>(
 ) -> Result<Vec<EnrichmentTableRecord>, errors::Error> {
     Ok(Entity::find()
         .select_only()
+        .column(Column::Id)
         .column(Column::Org)
         .column(Column::Name)
         .column(Column::Data)

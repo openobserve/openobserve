@@ -167,15 +167,22 @@ pub mod remote {
 
     use chrono::{Datelike, Timelike};
     use config::{
-        meta::stream::{FileMeta, StreamType},
+        meta::stream::{FileListDeleted, FileMeta, StreamType},
         utils::{
             json::estimate_json_bytes, parquet::write_recordbatch_to_parquet,
-            record_batch_ext::convert_json_to_record_batch,
+            record_batch_ext::convert_json_to_record_batch, time::now_micros,
         },
     };
-    use infra::schema::get_stream_setting_bloom_filter_fields;
+    use infra::{
+        cluster::job_owner, schema::get_stream_setting_bloom_filter_fields,
+        table::enrichment_tables::EnrichmentTableData,
+    };
 
     use super::*;
+
+    /// Names the compactor that merges. An older version stores its plain node uuid here, which
+    /// `job_owner` reads as no owner.
+    pub(super) const MERGE_OWNER_KEY: &str = "/compact/enrichment_table";
 
     pub(crate) fn get_remote_key_prefix(org_id: &str, table_name: &str) -> String {
         format!(
@@ -204,14 +211,14 @@ pub mod remote {
         )
     }
 
-    /// Upload data to remote using existing infra::storage::put function
+    /// Uploads the file, registers it in the file list and returns its account and key.
     pub async fn upload_to_remote(
         org_id: &str,
         table_name: &str,
         file_meta: FileMeta,
         data: &[u8],
         created_at: i64,
-    ) -> Result<()> {
+    ) -> Result<(String, String)> {
         // Create remote key with enrichment table prefix
         let remote_key = create_remote_key(org_id, table_name, created_at);
         let account = infra::storage::get_account(org_id, &remote_key).unwrap_or_default();
@@ -224,13 +231,13 @@ pub mod remote {
         db::file_list::set(&account, &remote_key, Some(file_meta), false).await?;
 
         log::debug!("Uploaded enrichment table {table_name} to remote");
-        Ok(())
+        Ok((account, remote_key))
     }
 
     /// Merge and upload data to remote
     pub async fn merge_and_upload_to_remote(org_id: &str, table_name: &str) -> Result<()> {
-        // Its delete removes every batch of the table, so it would take a newer writer's append;
-        // threat-intel lists are small and stay in the database.
+        // A list rewrite reads the files and then the batches, so a merge between the two reads
+        // would hide rows from it; threat-intel lists are small and stay in the database.
         if crate::enrichment_table::write_lock::is_guarded(table_name) {
             return Ok(());
         }
@@ -283,57 +290,75 @@ pub mod remote {
         Ok(merge_threshold_mb as i64)
     }
 
-    pub async fn run_merge_job() -> JoinHandle<()> {
+    /// Started on every compactor; each tick decides again which of them merges.
+    pub fn run_merge_job() -> JoinHandle<()> {
         log::info!("[ENRICHMENT::STORAGE] Running enrichment table merge job");
 
         config::spawn_pausable_job!(
             "enchrichment_table_merge_job",
             config::get_config().enrichment_table.merge_interval,
             {
-                let Ok(org_table_pairs) = database::list().await else {
-                    log::error!("[ENRICHMENT::STORAGE] Failed to list enrichment tables");
-                    return;
-                };
-                if org_table_pairs.is_empty() {
-                    continue;
-                }
-                log::info!(
-                    "[ENRICHMENT::STORAGE] Found {} enrichment tables, {:?}",
-                    org_table_pairs.len(),
-                    org_table_pairs
-                );
-                for (org_id, table_name) in org_table_pairs {
-                    match merge_and_upload_to_remote(&org_id, &table_name).await {
-                        Ok(_) => {
-                            log::debug!(
-                                "Merged and uploaded enrichment table {table_name} to remote"
-                            );
-                        }
-                        Err(e) => {
-                            log::error!(
-                                "Failed to merge and upload enrichment table {table_name}: {e}"
-                            );
-                        }
-                    }
+                if let Err(e) = merge_tables_if_owner().await {
+                    log::error!("[ENRICHMENT::STORAGE] Failed to merge enrichment tables: {e}");
                 }
             }
         )
     }
 
+    /// One tick of the merge job, which does nothing while another live compactor owns it.
+    pub(super) async fn merge_tables_if_owner() -> Result<()> {
+        if job_owner::take_ownership(MERGE_OWNER_KEY).await?.is_none() {
+            return Ok(());
+        }
+        let org_table_pairs = database::list().await?;
+        if org_table_pairs.is_empty() {
+            return Ok(());
+        }
+        log::info!(
+            "[ENRICHMENT::STORAGE] Found {} enrichment tables, {:?}",
+            org_table_pairs.len(),
+            org_table_pairs
+        );
+        for (org_id, table_name) in org_table_pairs {
+            match merge_and_upload_to_remote(&org_id, &table_name).await {
+                Ok(_) => {
+                    log::debug!("Merged and uploaded enrichment table {table_name} to remote");
+                }
+                Err(e) => {
+                    log::error!("Failed to merge and upload enrichment table {table_name}: {e}");
+                }
+            }
+        }
+        Ok(())
+    }
+
     async fn merge_unlocked(org_id: &str, table_name: &str) -> Result<()> {
+        // A lookup split by day cannot find a file that holds batches of several days.
+        for day in infra::table::enrichment_tables::get_data_by_day(org_id, table_name).await? {
+            if !day.rows.is_empty() {
+                move_to_remote(org_id, table_name, day).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Uploads the batches as one parquet file, then deletes exactly those from the database.
+    pub(super) async fn move_to_remote(
+        org_id: &str,
+        table_name: &str,
+        batches: EnrichmentTableData,
+    ) -> Result<()> {
         // Get schema from cache
         let schema = infra::schema::get_cache(org_id, table_name, StreamType::EnrichmentTables)
             .await
             .map_err(|e| anyhow!("Failed to get schema from cache: {}", e))?;
 
-        // Merge the data from db and convert to parquet format
-        // Pass None for end_time to fetch all data (not in search context)
-        let (data, min_ts, max_ts) =
-            db::enrichment_table::get_enrichment_data_from_db(org_id, table_name, None).await?;
-        if data.is_empty() {
-            return Ok(());
-        }
-
+        let EnrichmentTableData {
+            rows: data,
+            ids,
+            min_ts,
+            max_ts,
+        } = batches;
         let original_size = data.iter().map(estimate_json_bytes).sum::<usize>() as i64;
         let mut file_meta = FileMeta {
             min_ts,
@@ -347,7 +372,7 @@ pub mod remote {
         let stream_settings =
             infra::schema::get_settings(org_id, table_name, StreamType::EnrichmentTables).await;
         let bloom_filter_fields = get_stream_setting_bloom_filter_fields(&stream_settings);
-        let data: Vec<_> = data.iter().map(|row| Arc::new(row.clone())).collect();
+        let data: Vec<_> = data.into_iter().map(Arc::new).collect();
         let data = convert_json_to_record_batch(schema.schema(), &data)?;
         let data = write_recordbatch_to_parquet(
             schema.schema().clone(),
@@ -359,13 +384,22 @@ pub mod remote {
 
         file_meta.compressed_size = data.len() as i64;
 
-        upload_to_remote(org_id, table_name, file_meta, &data, min_ts).await?;
+        let (account, key) = upload_to_remote(org_id, table_name, file_meta, &data, min_ts).await?;
 
         log::debug!("Merged and uploaded enrichment table {table_name} to remote");
 
-        // Delete the data from the db
-        database::delete(org_id, table_name).await?;
-
+        // A replace, a table delete or another merge took some of them, so this file must not stay:
+        // it would bring rows back or hold them twice.
+        if !infra::table::enrichment_tables::delete_all_by_ids(&ids).await? {
+            db::file_list::set(&account, &key, None, true).await?;
+            // Queued, because a lookup that already listed the file can still be reading it.
+            let file = FileListDeleted {
+                account,
+                file: key,
+                ..Default::default()
+            };
+            infra::file_list::batch_add_deleted(org_id, now_micros(), &[file]).await?;
+        }
         Ok(())
     }
 }
@@ -638,11 +672,15 @@ mod tests {
         array::{RecordBatch, StringArray},
         datatypes::{DataType, Field, Schema},
     };
+    use config::meta::{cluster::Node, stream::StreamType};
+    use infra::table::enrichment_tables::{self, EnrichmentTableData};
     use serde_json::json;
     use tokio;
 
     use super::*;
     use crate::enrichment::storage::Values;
+
+    const BATCH_TS: i64 = 1_700_000_000_000_000;
 
     #[tokio::test]
     async fn test_local_cache_rejects_blocked_org_reads_and_writes() {
@@ -1356,6 +1394,119 @@ mod tests {
         let value_type_no_ts = Values::RecordBatch(vec![batch3]);
         let max_ts_no_ts = value_type_no_ts.last_updated_at();
         assert_eq!(max_ts_no_ts, 0);
+    }
+
+    /// A new table with one batch, stored at `BATCH_TS`.
+    async fn table_with_a_batch() -> String {
+        crate::meta_store().await;
+        let table = format!("merge_{}", config::ider::generate_trace_id());
+        let schema = Schema::new(vec![Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false)]);
+        infra::schema::merge(
+            "org",
+            &table,
+            StreamType::EnrichmentTables,
+            &schema,
+            Some(1),
+        )
+        .await
+        .unwrap();
+        store_batch(&table, BATCH_TS).await;
+        table
+    }
+
+    async fn store_batch(table: &str, created_at: i64) {
+        let rows = vec![json!({ TIMESTAMP_COL_NAME: created_at })];
+        database::store("org", table, &rows, created_at)
+            .await
+            .unwrap();
+    }
+
+    async fn read_by_a_merge(table: &str) -> EnrichmentTableData {
+        let mut days = enrichment_tables::get_data_by_day("org", table)
+            .await
+            .unwrap();
+        days.remove(0)
+    }
+
+    /// The times of the batches left in the database, and the time range of each file.
+    async fn batches_and_files(table: &str) -> (Vec<i64>, Vec<(i64, i64)>) {
+        let left = enrichment_tables::get_by_org_and_name("org", table)
+            .await
+            .unwrap();
+        let (stream_type, range) = (StreamType::EnrichmentTables, (1, i64::MAX));
+        let files =
+            infra::file_list::query("org", stream_type, table, Default::default(), range, None)
+                .await
+                .unwrap();
+        let mut times: Vec<_> = files
+            .iter()
+            .map(|f| (f.meta.min_ts, f.meta.max_ts))
+            .collect();
+        times.sort_unstable();
+        (left.iter().map(|b| b.created_at).collect(), times)
+    }
+
+    #[tokio::test]
+    async fn test_a_merge_moves_only_batches_it_read_and_each_one_once() {
+        let table = table_with_a_batch().await;
+        let first = read_by_a_merge(&table).await;
+        // Same time as the first batch, so only the row id tells them apart.
+        store_batch(&table, BATCH_TS).await;
+        let second = read_by_a_merge(&table).await;
+        let third = read_by_a_merge(&table).await;
+        let one_file = vec![(BATCH_TS, BATCH_TS)];
+
+        remote::move_to_remote("org", &table, first).await.unwrap();
+        remote::move_to_remote("org", &table, second).await.unwrap();
+        let state = batches_and_files(&table).await;
+        assert_eq!(state, (vec![BATCH_TS], one_file.clone()));
+
+        database::delete("org", &table).await.unwrap();
+        remote::move_to_remote("org", &table, third).await.unwrap();
+        assert_eq!(batches_and_files(&table).await, (vec![], one_file));
+
+        let queued = infra::file_list::query_deleted("org", i64::MAX, 1000)
+            .await
+            .unwrap();
+        let queued = queued.iter().filter(|f| f.file.contains(&table)).count();
+        assert_eq!(queued, 2, "a discarded file has no cleanup record");
+    }
+
+    #[tokio::test]
+    async fn test_a_merge_writes_a_file_per_day_and_leaves_a_bad_batch() {
+        let table = table_with_a_batch().await;
+        let next_day = BATCH_TS + config::utils::time::day_micros(1);
+        store_batch(&table, next_day).await;
+        let bad_ts = BATCH_TS - 1;
+        enrichment_tables::add("org", &table, b"not json".to_vec(), bad_ts)
+            .await
+            .unwrap();
+
+        remote::merge_and_upload_to_remote("org", &table)
+            .await
+            .unwrap();
+
+        let files = vec![(BATCH_TS, BATCH_TS), (next_day, next_day)];
+        assert_eq!(batches_and_files(&table).await, (vec![bad_ts], files));
+    }
+
+    #[tokio::test]
+    async fn test_the_merge_job_skips_while_another_live_node_owns_it() {
+        let table = table_with_a_batch().await;
+        infra::cluster::add_node_to_cache(Node {
+            uuid: "merge-peer".to_string(),
+            ..Default::default()
+        })
+        .await;
+        infra::db::get_db()
+            .await
+            .put(remote::MERGE_OWNER_KEY, "0;merge-peer".into(), false, None)
+            .await
+            .unwrap();
+
+        remote::merge_tables_if_owner().await.unwrap();
+
+        assert_eq!(batches_and_files(&table).await, (vec![BATCH_TS], vec![]));
     }
 
     #[cfg(feature = "enterprise")]
