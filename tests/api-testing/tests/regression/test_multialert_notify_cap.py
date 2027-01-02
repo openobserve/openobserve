@@ -24,8 +24,6 @@ NOTE = re.compile(
 FIRED_STATUSES = {"firing", "notify_failed", "suppressed", "pending"}
 # Keeps the two delivered groups silenced, so the next evaluation cannot be mistaken for the first.
 LONG_SILENCE_MIN = 30
-# One evaluation's sends land within seconds; the next evaluation is a minute later.
-ONE_EVALUATION_S = 30
 
 
 @pytest.fixture(scope="module")
@@ -37,7 +35,8 @@ def cap_env(client: OpenObserveClient) -> Generator[dict[str, Any], None, None]:
     have = {"template": False, "destination": False}
     try:
         resp = alerts._v1("POST", "alerts/templates", json={
-            "name": template, "type": "http", "title": "", "body": '{"text":"{alert_name} city={group.city}"}'})
+            "name": template, "type": "http", "title": "",
+            "body": '{"text":"{alert_name} city={group.city}","evaluation":"{alert_trigger_time}"}'})
         assert resp.status_code == 200, resp.text
         have["template"] = True
         resp = alerts._v1("POST", "alerts/destinations", json={
@@ -106,7 +105,9 @@ def _groups_firing(alerts: AlertsClient, name: str) -> int | None:
 def _first_evaluation_sends(sink: WebhookSink) -> list[Delivery]:
     sent = wait_until(lambda: sink.deliveries(SINK_PATH), timeout=30, interval=1,
                       msg="the capped evaluation delivered nothing")
-    return [d for d in sent if d.at - sent[0].at < ONE_EVALUATION_S]
+    # The aligned run can follow the run at create within seconds, so a time window cannot tell them apart.
+    first = min(int(json.loads(d.body)["evaluation"]) for d in sent)
+    return [d for d in sent if int(json.loads(d.body)["evaluation"]) == first]
 
 
 def _delivered_city(delivery: Delivery, name: str) -> str:
