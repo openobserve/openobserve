@@ -4478,6 +4478,11 @@ pub fn init() -> Config {
 
     check_status_page_domain_config(&mut cfg);
 
+    check_auth_config(
+        &mut cfg,
+        std::env::var_os("ZO_COOKIE_SECURE_ONLY").is_some(),
+    );
+
     cfg
 }
 
@@ -5020,6 +5025,20 @@ fn check_path_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
     }
 
     Ok(())
+}
+
+/// Defaults `cookie_secure_only` from `web_url` when `ZO_COOKIE_SECURE_ONLY` is unset.
+fn check_auth_config(cfg: &mut Config, cookie_secure_explicit: bool) {
+    if !cookie_secure_explicit
+        && cfg
+            .common
+            .web_url
+            .trim_start()
+            .get(..8)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"))
+    {
+        cfg.auth.cookie_secure_only = true;
+    }
 }
 
 fn check_wal_and_query_config(cfg: &mut Config) {
@@ -7480,5 +7499,36 @@ mod tests {
         cfg.common.node_role = "ingester,querier".to_string();
         check_public_dashboards_config(&mut cfg);
         assert!(!cfg.public_dashboards.enabled);
+    }
+
+    #[test]
+    fn cookie_secure_only_defaults_from_https_web_url() {
+        let mut cfg = Config::init().expect("config init");
+
+        cfg.common.web_url = "https://example.com".to_string();
+        cfg.auth.cookie_secure_only = false;
+        check_auth_config(&mut cfg, false);
+        assert!(cfg.auth.cookie_secure_only);
+
+        cfg.common.web_url = "HTTPS://example.com".to_string();
+        cfg.auth.cookie_secure_only = false;
+        check_auth_config(&mut cfg, false);
+        assert!(cfg.auth.cookie_secure_only);
+
+        cfg.common.web_url = "http://localhost:5080".to_string();
+        cfg.auth.cookie_secure_only = false;
+        check_auth_config(&mut cfg, false);
+        assert!(!cfg.auth.cookie_secure_only);
+
+        // An explicit ZO_COOKIE_SECURE_ONLY value always wins over ZO_WEB_URL.
+        cfg.common.web_url = "https://example.com".to_string();
+        cfg.auth.cookie_secure_only = false;
+        check_auth_config(&mut cfg, true);
+        assert!(!cfg.auth.cookie_secure_only);
+
+        cfg.common.web_url = "http://localhost:5080".to_string();
+        cfg.auth.cookie_secure_only = true;
+        check_auth_config(&mut cfg, true);
+        assert!(cfg.auth.cookie_secure_only);
     }
 }
