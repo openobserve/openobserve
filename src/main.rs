@@ -145,6 +145,9 @@ async fn run() -> Result<(), anyhow::Error> {
     };
 
     log::info!("Starting OpenObserve {}", config::VERSION);
+    // The measurement replaces the config, and the lines below print the sizes it completes.
+    config::measure_disk_cache_dir();
+    let cfg = get_config();
     log::info!(
         "TLS key exchange: {}",
         if cfg.common.tls_post_quantum_enabled {

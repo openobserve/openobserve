@@ -35,6 +35,7 @@ use lettre::{
         client::{Tls, TlsParameters},
     },
 };
+use parking_lot::Mutex;
 use parquet::basic::Compression;
 use serde::{Deserialize, Serialize};
 use sha256::digest;
@@ -47,7 +48,7 @@ use crate::{
         meta_store::MetaStore,
         stream::{DataRetentionDefaults, QueryPartitionStrategy, StreamType},
     },
-    utils::{str::redact_dsn, sysinfo},
+    utils::{file::get_dir_size, size::bytes_to_human_readable, str::redact_dsn, sysinfo},
 };
 
 pub type FxIndexMap<K, V> = indexmap::IndexMap<K, V, ahash::RandomState>;
@@ -566,11 +567,52 @@ pub static NATS_KV_WATCH_MODULES: Lazy<HashSet<String>> = Lazy::new(|| {
 });
 
 pub static CONFIG: Lazy<ArcSwap<Config>> = Lazy::new(|| ArcSwap::from(Arc::new(init())));
+static DISK_CACHE_SPACE: Mutex<DiskCacheSpace> = Mutex::new(DiskCacheSpace::Pending);
 static INSTANCE_ID: Lazy<RwHashMap<String, String>> = Lazy::new(Default::default);
 static STORED_GRPC_TOKEN: Lazy<ArcSwap<String>> = Lazy::new(Default::default);
 static STORED_EXT_AUTH_SALT: Lazy<ArcSwap<String>> = Lazy::new(Default::default);
 /// Installs older than the stored salt hash with this value: rotating it breaks their logins.
 pub const LEGACY_EXT_AUTH_SALT: &str = "openobserve";
+
+/// What [`measure_disk_cache_dir`] has found out for the default disk cache limit.
+#[derive(Debug, PartialEq, Eq)]
+enum DiskCacheSpace {
+    /// The step has not run, so logging may not be up: a reload leaves the walk to the step.
+    Pending,
+    /// The step found a limit configured and did not walk: a reload that unsets it measures.
+    Configured,
+    /// Free space plus the bytes under the cache dir, so that a restart with a full cache
+    /// keeps its default limit.
+    Measured(usize),
+}
+
+impl DiskCacheSpace {
+    /// The step of [`measure_disk_cache_dir`], for a caller that holds the lock; `cfg` is the
+    /// config in use.
+    fn measure(&mut self, cfg: &Config) {
+        if let Self::Measured(_) = *self {
+            return;
+        }
+        // The environment `cfg` was resolved from, so it parses; 0 is an unset limit, as in init.
+        let raw = Config::init().expect("config init error");
+        if raw.disk_cache.max_size != 0 {
+            *self = Self::Configured;
+            return;
+        }
+        let dir = &cfg.common.data_cache_dir;
+        log::info!("Measuring disk cache dir {dir} for the default ZO_DISK_CACHE_MAX_SIZE");
+        let start = std::time::Instant::now();
+        let size = get_dir_size(dir);
+        log::info!(
+            "Measured disk cache dir {dir}: {} in {:.1?}",
+            bytes_to_human_readable(size as f64),
+            start.elapsed()
+        );
+        let space = cfg.limit.disk_free + size;
+        CONFIG.store(Arc::new(resolve(raw, Some(space))));
+        *self = Self::Measured(space);
+    }
+}
 
 pub fn get_config() -> Arc<Config> {
     CONFIG.load().clone()
@@ -578,8 +620,15 @@ pub fn get_config() -> Arc<Config> {
 
 pub fn refresh_config() -> Result<(), anyhow::Error> {
     let old = CONFIG.load_full();
-    let new = Arc::new(init());
+    // Held until the last store, so that an overlapping reload cannot store a config resolved
+    // before this one measured. `old` above forced CONFIG, whose first resolve takes the lock.
+    let mut space = DISK_CACHE_SPACE.lock();
+    let new = Arc::new(init_with(&space));
     CONFIG.store(new.clone());
+    if *space == DiskCacheSpace::Configured {
+        space.measure(&new);
+    }
+    drop(space);
 
     // Deliberately not propagated as an error. `config_watcher::reload_config`
     // chains this with other refreshes and only records the new file hash when
@@ -606,6 +655,14 @@ pub fn shorten_file_retention() {
         *retention = DRAIN_FILE_RETENTION_TIME.min(*retention);
     }
     CONFIG.store(Arc::new(cfg));
+}
+
+/// Completes the default disk cache limit with what the cache dir holds, once per process.
+/// Kept out of [`init`]: the walk can take minutes and the first resolve runs before logging.
+pub fn measure_disk_cache_dir() {
+    // Taken before the lock, which the first resolve of CONFIG takes too.
+    let cfg = get_config();
+    DISK_CACHE_SPACE.lock().measure(&cfg);
 }
 
 /// Sleeps for the seconds that `secs` returns. Reads them again every `DRAIN_FILE_RETENTION_TIME`
@@ -4379,12 +4436,24 @@ pub struct EnrichmentTable {
 }
 
 pub fn init() -> Config {
+    init_with(&DISK_CACHE_SPACE.lock())
+}
+
+/// [`init`] for a caller that holds the lock on `space` until it has stored the config.
+fn init_with(space: &DiskCacheSpace) -> Config {
     if let Err(e) = load_config() {
         log::error!("Failed to load config {e}");
         // do nothing
     }
-    let mut cfg = Config::init().expect("config init error");
+    let cfg = Config::init().expect("config init error");
+    let measured_space = match space {
+        DiskCacheSpace::Measured(space) => Some(*space),
+        DiskCacheSpace::Pending | DiskCacheSpace::Configured => None,
+    };
+    resolve(cfg, measured_space)
+}
 
+fn resolve(mut cfg: Config, measured_space: Option<usize>) -> Config {
     // set local mode
     if cfg.common.local_mode {
         cfg.common.node_role = "all".to_string();
@@ -4432,7 +4501,7 @@ pub fn init() -> Config {
     check_wal_and_query_config(&mut cfg);
 
     // check disk cache
-    if let Err(e) = check_disk_cache_config(&mut cfg) {
+    if let Err(e) = check_disk_cache_config(&mut cfg, measured_space) {
         panic!("disk cache config error: {e}");
     }
 
@@ -5085,7 +5154,14 @@ fn default_job_runtime_blocking_worker_num(cpu_num: usize) -> usize {
         .clamp(JOB_RUNTIME_BLOCKING_FLOOR, JOB_RUNTIME_BLOCKING_CAP)
 }
 
-fn check_disk_cache_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
+fn default_disk_cache_max_size(space: usize) -> usize {
+    (space / 2).min(1024 * 1024 * 1024 * 500)
+}
+
+fn check_disk_cache_config(
+    cfg: &mut Config,
+    measured_space: Option<usize>,
+) -> Result<(), anyhow::Error> {
     std::fs::create_dir_all(&cfg.common.data_cache_dir)
         .map_err(|e| anyhow::anyhow!("create cache dir {}: {e}", cfg.common.data_cache_dir))?;
     let cache_dir_path = Path::new(&cfg.common.data_cache_dir)
@@ -5117,16 +5193,8 @@ fn check_disk_cache_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
     cfg.limit.disk_total = disk_total as usize;
     cfg.limit.disk_free = disk_free as usize;
     if cfg.disk_cache.max_size == 0 {
-        // Add the current cache directory size back to free space so the limit is
-        // stable across restarts.  Without this correction the measured "free" space
-        // shrinks every time the app restarts with a full cache, causing the limit to
-        // drift lower on each startup.
-        let cache_current_size = crate::utils::file::get_dir_size(cache_dir);
-        let effective_free = cfg.limit.disk_free + cache_current_size;
-        cfg.disk_cache.max_size = effective_free / 2; // 50%
-        if cfg.disk_cache.max_size > 1024 * 1024 * 1024 * 500 {
-            cfg.disk_cache.max_size = 1024 * 1024 * 1024 * 500; // 500GB
-        }
+        let space = measured_space.unwrap_or(cfg.limit.disk_free);
+        cfg.disk_cache.max_size = default_disk_cache_max_size(space);
     } else {
         cfg.disk_cache.max_size *= 1024 * 1024;
     }
@@ -7480,5 +7548,190 @@ mod tests {
         cfg.common.node_role = "ingester,querier".to_string();
         check_public_dashboards_config(&mut cfg);
         assert!(!cfg.public_dashboards.enabled);
+    }
+
+    /// Adds a sparse file, so that a walk counts its bytes while the disk gives none up.
+    fn add_cached_file(cache_dir: impl AsRef<Path>, name: &str) -> usize {
+        let size = 64 * 1024 * 1024;
+        let file = std::fs::File::create(cache_dir.as_ref().join(name)).unwrap();
+        file.set_len(size as u64).unwrap();
+        size
+    }
+
+    fn default_bucket_limit(cfg: &Config, space: usize) -> usize {
+        default_disk_cache_max_size(space) / cfg.disk_cache.bucket_num
+    }
+
+    /// Reruns the calling test alone in a child process with its own data dir: what
+    /// `measure_disk_cache_dir` remembers is process-wide and would reach the other tests.
+    fn in_own_process(name: &str, settings: &[(&str, &str)], test: impl FnOnce()) {
+        if std::env::var("O2_CONFIG_TEST").as_deref() == Ok(name) {
+            return test();
+        }
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        for (name, _) in std::env::vars().filter(|(name, _)| name.starts_with("ZO_")) {
+            command.env_remove(name);
+        }
+        let output = command
+            .args(["--exact", &format!("config::tests::{name}"), "--nocapture"])
+            .current_dir(dir.path())
+            .env("O2_CONFIG_TEST", name)
+            .env("ZO_DATA_DIR", dir.path())
+            .envs(settings.iter().copied())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed; 0 failed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn resolving_the_default_disk_cache_limit_does_not_walk_the_cache_dir() {
+        let dir = tempfile::TempDir::new().unwrap();
+        add_cached_file(&dir, "cached.parquet");
+        let mut cfg = Config::init().unwrap();
+        cfg.common.data_cache_dir = dir.path().to_string_lossy().into_owned();
+        cfg.disk_cache.max_size = 0;
+        cfg.disk_cache.bucket_num = 1;
+        check_disk_cache_config(&mut cfg, None).unwrap();
+        assert_eq!(
+            cfg.disk_cache.max_size,
+            default_disk_cache_max_size(cfg.limit.disk_free)
+        );
+    }
+
+    #[test]
+    fn the_default_disk_cache_limit_is_half_the_space_up_to_500_gb() {
+        let gb = 1024 * 1024 * 1024;
+        for (space, limit) in [
+            (0, 0),
+            (1, 0),
+            (3, 1),
+            (300 * gb, 150 * gb),
+            (1000 * gb, 500 * gb),
+            (1000 * gb + 2, 500 * gb),
+            (usize::MAX, 500 * gb),
+        ] {
+            assert_eq!(default_disk_cache_max_size(space), limit, "{space}");
+        }
+    }
+
+    #[test]
+    fn measuring_adds_what_the_cache_dir_holds_to_the_default_disk_cache_limit() {
+        let name = "measuring_adds_what_the_cache_dir_holds_to_the_default_disk_cache_limit";
+        in_own_process(name, &[], || {
+            let before = get_config();
+            let cached = add_cached_file(&before.common.data_cache_dir, "cached.parquet");
+            measure_disk_cache_dir();
+            let space = before.limit.disk_free + cached;
+            assert_eq!(*DISK_CACHE_SPACE.lock(), DiskCacheSpace::Measured(space));
+            let after = get_config();
+            assert_eq!(
+                after.disk_cache.max_size,
+                default_bucket_limit(&after, space)
+            );
+        });
+    }
+
+    #[test]
+    fn a_configured_disk_cache_limit_is_not_measured() {
+        let name = "a_configured_disk_cache_limit_is_not_measured";
+        in_own_process(name, &[("ZO_DISK_CACHE_MAX_SIZE", "16")], || {
+            let before = get_config();
+            add_cached_file(&before.common.data_cache_dir, "cached.parquet");
+            measure_disk_cache_dir();
+            assert_eq!(*DISK_CACHE_SPACE.lock(), DiskCacheSpace::Configured);
+            assert!(Arc::ptr_eq(&before, &get_config()));
+            refresh_config().unwrap();
+            assert_eq!(*DISK_CACHE_SPACE.lock(), DiskCacheSpace::Configured);
+            assert_eq!(
+                get_config().disk_cache.max_size,
+                16 * 1024 * 1024 / before.disk_cache.bucket_num
+            );
+        });
+    }
+
+    #[test]
+    fn the_cache_dir_is_measured_once_per_process() {
+        in_own_process("the_cache_dir_is_measured_once_per_process", &[], || {
+            let before = get_config();
+            let cache_dir = &before.common.data_cache_dir;
+            let space = before.limit.disk_free + add_cached_file(cache_dir, "cached.parquet");
+            std::thread::scope(|scope| {
+                for _ in 0..4 {
+                    scope.spawn(|| {
+                        measure_disk_cache_dir();
+                        assert_eq!(*DISK_CACHE_SPACE.lock(), DiskCacheSpace::Measured(space));
+                        assert!(!Arc::ptr_eq(&before, &get_config()));
+                    });
+                }
+            });
+            let measured = get_config();
+            add_cached_file(cache_dir, "later.parquet");
+            measure_disk_cache_dir();
+            assert_eq!(*DISK_CACHE_SPACE.lock(), DiskCacheSpace::Measured(space));
+            assert!(Arc::ptr_eq(&measured, &get_config()));
+        });
+    }
+
+    #[test]
+    fn later_resolves_reuse_the_measured_disk_cache_space() {
+        let name = "later_resolves_reuse_the_measured_disk_cache_space";
+        in_own_process(name, &[], || {
+            let cache_dir = get_config().common.data_cache_dir.clone();
+            add_cached_file(&cache_dir, "cached.parquet");
+            measure_disk_cache_dir();
+            let measured = get_config().disk_cache.max_size;
+            add_cached_file(&cache_dir, "later.parquet");
+            refresh_config().unwrap();
+            assert_eq!(get_config().disk_cache.max_size, measured);
+            shorten_file_retention();
+            assert_eq!(get_config().disk_cache.max_size, measured);
+        });
+    }
+
+    #[test]
+    fn a_reload_that_unsets_the_configured_limit_measures_the_cache_dir() {
+        let name = "a_reload_that_unsets_the_configured_limit_measures_the_cache_dir";
+        in_own_process(name, &[("ZO_DISK_CACHE_MAX_SIZE", "16")], || {
+            let cache_dir = get_config().common.data_cache_dir.clone();
+            let cached = add_cached_file(&cache_dir, "cached.parquet");
+            measure_disk_cache_dir();
+            // The reload finds it in the working directory, like an edited config file.
+            std::fs::write(".env", "ZO_DISK_CACHE_MAX_SIZE=0").unwrap();
+            refresh_config().unwrap();
+            let reloaded = get_config();
+            let DiskCacheSpace::Measured(space) = *DISK_CACHE_SPACE.lock() else {
+                panic!("the reload did not measure");
+            };
+            // The resolve after the walk reads free space again, so it may have moved a little.
+            assert!(space.abs_diff(reloaded.limit.disk_free + cached) < cached / 2);
+            assert_eq!(
+                reloaded.disk_cache.max_size,
+                default_bucket_limit(&reloaded, space)
+            );
+            add_cached_file(&cache_dir, "later.parquet");
+            refresh_config().unwrap();
+            assert_eq!(*DISK_CACHE_SPACE.lock(), DiskCacheSpace::Measured(space));
+        });
+    }
+
+    #[test]
+    fn a_reload_before_the_startup_step_does_not_walk_the_cache_dir() {
+        let name = "a_reload_before_the_startup_step_does_not_walk_the_cache_dir";
+        in_own_process(name, &[], || {
+            add_cached_file(&get_config().common.data_cache_dir, "cached.parquet");
+            refresh_config().unwrap();
+            assert_eq!(*DISK_CACHE_SPACE.lock(), DiskCacheSpace::Pending);
+            let reloaded = get_config();
+            assert_eq!(
+                reloaded.disk_cache.max_size,
+                default_bucket_limit(&reloaded, reloaded.limit.disk_free)
+            );
+        });
     }
 }

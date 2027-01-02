@@ -712,4 +712,43 @@ mod tests {
         let file = "files/a/b/c";
         assert_eq!(get_file_time(file), None);
     }
+
+    /// Reruns itself in a child process: `disk::init` empties the tmp dir and starts the scan.
+    #[tokio::test]
+    async fn starting_the_disk_cache_measures_the_cache_dir_for_the_default_limit() {
+        let name = "cache::file_data::tests::starting_the_disk_cache_measures_the_cache_dir_for_the_default_limit";
+        if std::env::var_os("O2_DISK_CACHE_START_CHILD").is_none() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            for (name, _) in std::env::vars().filter(|(name, _)| name.starts_with("ZO_")) {
+                command.env_remove(name);
+            }
+            let output = command
+                .args(["--exact", name, "--nocapture"])
+                .current_dir(dir.path())
+                .env("O2_DISK_CACHE_START_CHILD", "1")
+                .env("ZO_DATA_DIR", dir.path())
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed; 0 failed"),
+                "{stdout}\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let before = config::get_config();
+        let cached = 64 * 1024 * 1024;
+        // sparse: the walk counts these bytes while the disk gives none up
+        std::fs::File::create(format!("{}cached", before.common.data_cache_dir))
+            .unwrap()
+            .set_len(cached as u64)
+            .unwrap();
+        disk::init().await.unwrap();
+        let (buckets_max_size, ..) = disk::stats(disk::FileType::Data).await;
+        let default = ((before.limit.disk_free + cached) / 2).min(500 * 1024 * 1024 * 1024);
+        let buckets = before.disk_cache.bucket_num;
+        assert_eq!(buckets_max_size, default / buckets * buckets);
+    }
 }
