@@ -27,7 +27,10 @@
 @source "../**/*.{vue,js,ts}";
 /* Tests name classes no page uses, and every rule found here ships in the first-load CSS. */
 @source not "../**/*.spec.ts";
+@source not "../**/*.spec.js";
+@source not "../**/*.test.{ts,js}";
 @source not "../**/__tests__/**";
+@source not "../**/__fixtures__/**";
 @source not "../test/**";
 
 /*

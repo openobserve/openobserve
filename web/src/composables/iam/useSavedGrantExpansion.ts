@@ -184,21 +184,25 @@ export const useSavedGrantExpansion = (deps: ExpansionDeps) => {
           );
           await getResourceEntities(reportResource as Entity);
         } else if (resource === "synthetics") {
-          // Synthetics entities are plain monitor ids (no folder prefix), so the
-          // owning folder can't be derived from the entity — load every folder's
-          // monitors so the permission can be matched to its row.
-          for (const folderEntity of resourceMapper["synthetic_folder"]?.entities ?? []) {
-            await getResourceEntities(folderEntity as Entity);
-          }
+          // Synthetics entities are plain monitor ids (no folder prefix), so load every folder's monitors.
+          await Promise.all(
+            (resourceMapper["synthetic_folder"]?.entities ?? []).map((folderEntity) =>
+              getResourceEntities(folderEntity as Entity),
+            ),
+          );
         } else if (resource === "downtime") {
           // Plain downtime ids too, so the same sweep applies.
-          for (const folderEntity of resourceMapper["downtime_folder"]?.entities ?? []) {
-            await getResourceEntities(folderEntity as Entity);
-          }
+          await Promise.all(
+            (resourceMapper["downtime_folder"]?.entities ?? []).map((folderEntity) =>
+              getResourceEntities(folderEntity as Entity),
+            ),
+          );
         } else if (resource === "prompt") {
-          for (const folderEntity of resourceMapper["pfolder"]?.entities ?? []) {
-            await getResourceEntities(folderEntity as Entity);
-          }
+          await Promise.all(
+            (resourceMapper["pfolder"]?.entities ?? []).map((folderEntity) =>
+              getResourceEntities(folderEntity as Entity),
+            ),
+          );
         } else if (
           resource === "logs" ||
           resource === "metrics" ||

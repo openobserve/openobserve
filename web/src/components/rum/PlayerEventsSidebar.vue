@@ -148,7 +148,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
-import { computed, ref, watch, type PropType } from "vue";
+import { computed, ref, shallowRef, watch, type PropType } from "vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import AppTabs from "../common/AppTabs.vue";
@@ -247,14 +247,14 @@ const tabs: Array<{
 
 const emit = defineEmits(["event-emitted"]);
 
-const filteredEvents = ref<any[]>([]);
+const filteredEvents = shallowRef<any[]>([]);
 
 watch(
   () => props.events,
   () => {
     filteredEvents.value = [...props.events];
   },
-  { immediate: true, deep: true },
+  { immediate: true },
 );
 
 const selectedEventTypes = ref<string[]>([

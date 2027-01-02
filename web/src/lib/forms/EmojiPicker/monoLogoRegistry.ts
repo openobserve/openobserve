@@ -4,66 +4,46 @@
 
 import type { Component } from "vue";
 import type { GlyphName } from "./glyphRegistry";
+import { lazyIcons } from "./lazyIcons";
+import type { LazyMonoLogoKey } from "./monoLogoRegistry.lazy";
 
-import ApacheKafka from "~icons/mdi/apache-kafka";
-import Kubernetes from "~icons/mdi/kubernetes";
 import Docker from "~icons/mdi/docker";
-import Terraform from "~icons/mdi/terraform";
-import Ansible from "~icons/mdi/ansible";
-import Linux from "~icons/mdi/linux";
-import Aws from "~icons/mdi/aws";
-import MicrosoftAzure from "~icons/mdi/microsoft-azure";
-import GoogleCloud from "~icons/mdi/google-cloud";
-import LanguageJava from "~icons/mdi/language-java";
-import LanguagePython from "~icons/mdi/language-python";
-import LanguageRust from "~icons/mdi/language-rust";
-import LanguageGo from "~icons/mdi/language-go";
-import NodeJs from "~icons/mdi/nodejs";
-import DotNet from "~icons/mdi/dot-net";
-import LanguageTypescript from "~icons/mdi/language-typescript";
-import ReactLogo from "~icons/mdi/react";
-import VueJs from "~icons/mdi/vuejs";
-import GraphQl from "~icons/mdi/graphql";
-import GitHub from "~icons/mdi/github";
-import GitLab from "~icons/mdi/gitlab";
-import Jira from "~icons/mdi/jira";
-import Slack from "~icons/mdi/slack";
-import Apple from "~icons/mdi/apple";
-import MicrosoftWindows from "~icons/mdi/microsoft-windows";
-import MicrosoftOffice from "~icons/mdi/microsoft-office";
-import Google from "~icons/mdi/google";
+
+const lazyMonoLogo = lazyIcons<LazyMonoLogoKey>(() =>
+  import("./monoLogoRegistry.lazy").then((m) => m.lazyMonoLogos),
+);
 
 /** Prefix marking a stored icon value as a single-colour brand logo. */
 export const MONO_LOGO_PREFIX = "mono:";
 
 export const MONO_LOGO_REGISTRY = {
-  kafka: ApacheKafka,
-  kubernetes: Kubernetes,
+  kafka: lazyMonoLogo("ApacheKafka"),
+  kubernetes: lazyMonoLogo("Kubernetes"),
   docker: Docker,
-  terraform: Terraform,
-  ansible: Ansible,
-  linux: Linux,
-  aws: Aws,
-  azure: MicrosoftAzure,
-  gcp: GoogleCloud,
-  java: LanguageJava,
-  python: LanguagePython,
-  rust: LanguageRust,
-  go: LanguageGo,
-  nodejs: NodeJs,
-  dotnet: DotNet,
-  typescript: LanguageTypescript,
-  react: ReactLogo,
-  vue: VueJs,
-  graphql: GraphQl,
-  github: GitHub,
-  gitlab: GitLab,
-  jira: Jira,
-  slack: Slack,
-  macos: Apple,
-  windows: MicrosoftWindows,
-  office365: MicrosoftOffice,
-  googleworkspace: Google,
+  terraform: lazyMonoLogo("Terraform"),
+  ansible: lazyMonoLogo("Ansible"),
+  linux: lazyMonoLogo("Linux"),
+  aws: lazyMonoLogo("Aws"),
+  azure: lazyMonoLogo("MicrosoftAzure"),
+  gcp: lazyMonoLogo("GoogleCloud"),
+  java: lazyMonoLogo("LanguageJava"),
+  python: lazyMonoLogo("LanguagePython"),
+  rust: lazyMonoLogo("LanguageRust"),
+  go: lazyMonoLogo("LanguageGo"),
+  nodejs: lazyMonoLogo("NodeJs"),
+  dotnet: lazyMonoLogo("DotNet"),
+  typescript: lazyMonoLogo("LanguageTypescript"),
+  react: lazyMonoLogo("ReactLogo"),
+  vue: lazyMonoLogo("VueJs"),
+  graphql: lazyMonoLogo("GraphQl"),
+  github: lazyMonoLogo("GitHub"),
+  gitlab: lazyMonoLogo("GitLab"),
+  jira: lazyMonoLogo("Jira"),
+  slack: lazyMonoLogo("Slack"),
+  macos: lazyMonoLogo("Apple"),
+  windows: lazyMonoLogo("MicrosoftWindows"),
+  office365: lazyMonoLogo("MicrosoftOffice"),
+  googleworkspace: lazyMonoLogo("Google"),
 } as const satisfies Partial<Record<GlyphName, Component>>;
 
 export type MonoLogoName = keyof typeof MONO_LOGO_REGISTRY;

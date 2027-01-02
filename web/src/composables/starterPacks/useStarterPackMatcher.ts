@@ -230,13 +230,24 @@ export function useStarterPackMatcher(
     return { next: arriving ? "waiting" : "none", seen: [], found, types };
   };
 
+  const resumeWhenVisible = () => {
+    if (document.visibilityState === "visible") void check();
+  };
+
   const schedule = () => {
     if (!poll || stopped || state.value === "matched") return;
-    timer = setTimeout(() => void check(), MATCH_POLL_MS);
+    timer = setTimeout(() => {
+      if (document.visibilityState === "hidden") {
+        document.addEventListener("visibilitychange", resumeWhenVisible);
+        return;
+      }
+      void check();
+    }, MATCH_POLL_MS);
   };
 
   async function check() {
     clearTimeout(timer);
+    document.removeEventListener("visibilitychange", resumeWhenVisible);
     generation += 1;
     const run = generation;
     try {
@@ -278,6 +289,7 @@ export function useStarterPackMatcher(
     stopped = true;
     generation += 1;
     clearTimeout(timer);
+    document.removeEventListener("visibilitychange", resumeWhenVisible);
     if (clusterTrace) {
       cancelStreamQueryBasedOnRequestId({ trace_id: clusterTrace, org_id: org });
     }

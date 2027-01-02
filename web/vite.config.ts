@@ -38,7 +38,6 @@ const runNode = (scriptPath: string, env: NodeJS.ProcessEnv): Promise<void> =>
   });
 import vue from "@vitejs/plugin-vue";
 import vueJsx from "@vitejs/plugin-vue-jsx";
-import nodePolyfills from "rollup-plugin-node-polyfills";
 import { NodeGlobalsPolyfillPlugin } from "@esbuild-plugins/node-globals-polyfill";
 import path from "path";
 import dotenv from "dotenv";
@@ -275,11 +274,6 @@ export default defineConfig(({ mode }) => {
         "@enterprise": fileURLToPath(new URL("./src/enterprise", import.meta.url)),
         // cron-parser's require("luxon") would resolve to the Node build and ship a second copy.
         luxon: fileURLToPath(new URL("./node_modules/luxon/build/es6/luxon.mjs", import.meta.url)),
-        stream: "rollup-plugin-node-polyfills/polyfills/stream",
-        events: "rollup-plugin-node-polyfills/polyfills/events",
-        assert: "assert",
-        crypto: "crypto-browserify",
-        util: "util",
         "./runtimeConfig": "./runtimeConfig.browser",
       },
     },
@@ -289,7 +283,6 @@ export default defineConfig(({ mode }) => {
       chunkSizeWarningLimit: 4000,
       rollupOptions: {
         plugins: [
-          nodePolyfills() as any,
           visualizer({
             // Opt in with ANALYZE=true; every build used to pop the report open.
             open: process.env.ANALYZE === "true",
@@ -317,8 +310,6 @@ export default defineConfig(({ mode }) => {
               leaflet: ["leaflet"],
               gridstack: ["gridstack"],
               "highlight.js": ["highlight.js"],
-              // The entry needs these; left ungrouped they land in the monaco chunk and drag all of it onto every page.
-              "o2cs-node-polyfills": ["buffer", "process", "base64-js", "ieee754"],
             };
 
             return (id: string) => {

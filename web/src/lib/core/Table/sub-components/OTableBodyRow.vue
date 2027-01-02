@@ -150,6 +150,7 @@ const hasVisibleSpine = computed(
 );
 
 const hasExpansionSlot = computed(() => !!slots.expansion);
+const visibleCells = computed(() => props.row.getVisibleCells());
 
 // ── Tree mode ────────────────────────────────────────────────────
 const treeCtx = inject(OTableTreeContextKey, null);
@@ -358,10 +359,11 @@ function displayPosition(): number | undefined {
 
     <!-- Data cells -->
     <OTableBodyCell
-      v-for="cell in row.getVisibleCells()"
+      v-for="(cell, cellIndex) in visibleCells"
       :key="cell.id"
       :cell="cell"
       :row="row"
+      :is-first-visible-cell="cellIndex === 0"
       :row-selected="isRowSelected"
       :row-active="isActive"
       :row-striped="isStriped"
@@ -407,7 +409,7 @@ function displayPosition(): number | undefined {
   >
     <td
       :colspan="
-        row.getVisibleCells().length +
+        visibleCells.length +
         (expansionEnabled ? 1 : 0) +
         (selectionEnabled ? 1 : 0) +
         (enableRowReorder ? 1 : 0)
@@ -434,7 +436,7 @@ function displayPosition(): number | undefined {
   >
     <td
       :colspan="
-        row.getVisibleCells().length +
+        visibleCells.length +
         (expansionEnabled ? 1 : 0) +
         (selectionEnabled ? 1 : 0) +
         (enableRowReorder ? 1 : 0)

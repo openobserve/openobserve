@@ -2,7 +2,7 @@
 
 <script setup lang="ts">
 import type { Row, Table } from "@tanstack/vue-table";
-import { computed, inject, onActivated, ref, watch, useSlots } from "vue";
+import { computed, inject, onActivated, ref, shallowRef, watch, useSlots } from "vue";
 import OTableBodyRow from "./OTableBodyRow.vue";
 // Rows fade only when the body mounts, i.e. when they replace the skeleton or empty state, never on sort or paging.
 import { ENTER_FADE } from "@/lib/styles/motion";
@@ -118,14 +118,14 @@ const rowReorderEnabled = computed(
 
 // ── Row reorder state ──────────────────────────────────────────────
 
-// Local working copy synced from rows — suppressed during drag
-const draggableModel = ref<any[]>([]);
+// Local working copy synced from rows only when row drag-reorder is active.
+const draggableModel = shallowRef<any[]>([]);
 const isDragging = ref(false);
 
 watch(
-  () => props.rows,
-  (rows) => {
-    if (isDragging.value) return;
+  [() => props.rows, rowReorderEnabled],
+  ([rows, enabled]) => {
+    if (!enabled || isDragging.value) return;
     draggableModel.value = rows.map((r) => r.original);
   },
   { immediate: true },
