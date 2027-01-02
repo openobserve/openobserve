@@ -16,7 +16,7 @@
 import CronExpressionParser from "cron-parser";
 import type { I18nKey } from "@/types/i18n";
 import { thresholdSide } from "./alertCopy";
-import { browserCron } from "./scheduleOverlap";
+import { browserCron, cronYearIncludes } from "./scheduleOverlap";
 
 const HOUR_MS = 60 * 60 * 1000;
 const MINUTE_MS = 60_000;
@@ -173,9 +173,13 @@ export function cronCheckTimes(
       tz: timezone || "UTC",
     });
     const times: number[] = [];
+    let examined = 0;
     while (interval.hasNext()) {
-      times.push(interval.next().getTime());
-      if (times.length > MAX_CHECKS) return null;
+      const next = interval.next();
+      examined += 1;
+      if (examined > MAX_CHECKS) return null;
+      // browserCron dropped the year field; the server would not run in other years.
+      if (cronYearIncludes(cron, next.getFullYear())) times.push(next.getTime());
     }
     return times;
   } catch {

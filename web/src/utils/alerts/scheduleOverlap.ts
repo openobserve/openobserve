@@ -106,6 +106,29 @@ export const browserCron = (cron: string): string => {
   return fields.join(" ");
 };
 
+/** Whether a year is one a server cron's year field names; browserCron drops that field, so
+ * callers generating run times filter by this to avoid inventing runs in other years. */
+export const cronYearIncludes = (cron: string, year: number): boolean => {
+  const fields = cron.trim().split(/\s+/);
+  if (fields.length !== 7) return true;
+  const parts = fields[6].split(",");
+  if (!parts.every((part) => YEAR_FIELD.test(part))) return true;
+  return parts.some((part) => {
+    const [range, stepText] = part.split("/");
+    const [fromText, toText] = range.split("-");
+    // The server steps from the first year a part names; a wildcard starts at 1970.
+    const from = fromText === "*" ? 1970 : Number(fromText);
+    const to =
+      toText !== undefined
+        ? Number(toText)
+        : stepText !== undefined || fromText === "*"
+          ? Infinity
+          : from;
+    const step = stepText === undefined ? 1 : Number(stepText);
+    return year >= from && year <= to && (year - from) % step === 0;
+  });
+};
+
 /** The shortest and longest minutes between a cron's runs; null when the cron does not parse. */
 export function cronRuns(
   cron: string,
