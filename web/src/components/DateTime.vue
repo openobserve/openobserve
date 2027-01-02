@@ -55,6 +55,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           id="date-time-button"
           ref="datetimeBtn"
           data-cy="date-time-button"
+          :aria-label="triggerTooltip ?? triggerLabel ?? t('common.selectDateRange')"
           :variant="variant"
           :size="fieldAppearance ? 'sm' : triggerSize"
           :class="{

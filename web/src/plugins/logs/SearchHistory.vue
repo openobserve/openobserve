@@ -269,7 +269,16 @@
         </template>
 
         <template #empty>
-          <div v-if="!isLoading" class="flex w-full">
+          <div v-if="!isLoading && loadError" class="flex w-full">
+            <OEmptyState
+              size="hero"
+              preset="load-error"
+              :description="t('logs.searchHistory.fetchFailed')"
+              data-test="search-history-load-error"
+              @action="fetchSearchHistory"
+            />
+          </div>
+          <div v-else-if="!isLoading" class="flex w-full">
             <OEmptyState size="hero" preset="no-search-history" />
           </div>
         </template>
@@ -423,6 +432,7 @@ export default defineComponent({
     const columnsToBeRendered = ref<OTableColumnDef[]>([]);
     const expandedIds = ref<string[]>([]);
     const isLoading = ref(false);
+    const loadError = ref(false);
     const forbidden = ref<ForbiddenState>(false);
     const moreDetailsToDisplay = ref("");
 
@@ -502,6 +512,7 @@ export default defineComponent({
           store.state.selectedOrganization?.identifier ||
           router.currentRoute.value.query.org_identifier;
         isLoading.value = true;
+        loadError.value = false;
         forbidden.value = false;
         if (dateTimeToBeSent.value.valueType === "relative") {
           const convertedData = extractTimestamps(dateTimeToBeSent.value.relativeTimePeriod);
@@ -584,6 +595,7 @@ export default defineComponent({
       } catch (error: any) {
         forbidden.value = forbiddenState(error);
         if (!forbidden.value) {
+          loadError.value = true;
           toast({
             variant: "error",
             message: t("logs.searchHistory.fetchFailed"),
@@ -827,6 +839,7 @@ export default defineComponent({
       columnsToBeRendered,
       t,
       isLoading,
+      loadError,
       forbidden,
       updateDateTime,
       searchDateTimeRef,
