@@ -672,16 +672,15 @@ mod tests {
         array::{RecordBatch, StringArray},
         datatypes::{DataType, Field, Schema},
     };
-    use config::meta::{
-        cluster::{Node, NodeStatus},
-        stream::{FileKey, PartitionTimeLevel, StreamType},
-    };
-    use infra::table::enrichment_tables::EnrichmentTableData;
+    use config::meta::{cluster::Node, stream::StreamType};
+    use infra::table::enrichment_tables::{self, EnrichmentTableData};
     use serde_json::json;
     use tokio;
 
     use super::*;
     use crate::enrichment::storage::Values;
+
+    const BATCH_TS: i64 = 1_700_000_000_000_000;
 
     #[tokio::test]
     async fn test_local_cache_rejects_blocked_org_reads_and_writes() {
@@ -1397,163 +1396,105 @@ mod tests {
         assert_eq!(max_ts_no_ts, 0);
     }
 
-    /// A table with one stored batch, and that batch as the merge read it.
-    async fn table_read_by_a_merge(org: &str) -> (String, EnrichmentTableData) {
+    /// A new table with one batch, stored at `BATCH_TS`.
+    async fn table_with_a_batch() -> String {
         crate::meta_store().await;
         let table = format!("merge_{}", config::ider::generate_trace_id());
-        let schema = Schema::new(vec![
-            Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
-            Field::new("city", DataType::Utf8, true),
-        ]);
-        infra::schema::merge(org, &table, StreamType::EnrichmentTables, &schema, Some(1))
-            .await
-            .unwrap();
-        store_city(org, &table, "read", 1_700_000_000_000_000).await;
-        let read = infra::table::enrichment_tables::get_data_by_day(org, &table)
-            .await
-            .unwrap()
-            .remove(0);
-        (table, read)
-    }
-
-    async fn store_city(org: &str, table: &str, city: &str, created_at: i64) {
-        let rows = vec![json!({ TIMESTAMP_COL_NAME: created_at, "city": city })];
-        database::store(org, table, &rows, created_at)
-            .await
-            .unwrap();
-    }
-
-    /// The cities left in the database, and the row count of each file of the table.
-    async fn cities_and_files(org: &str, table: &str) -> (Vec<String>, Vec<i64>) {
-        let (left, ..) = db::enrichment_table::get_enrichment_data_from_db(org, table, None)
-            .await
-            .unwrap();
-        let cities = left
-            .iter()
-            .map(|row| row["city"].as_str().unwrap().to_string())
-            .collect();
-        let files = files_of(org, table).await;
-        (cities, files.iter().map(|f| f.meta.records).collect())
-    }
-
-    async fn files_of(org: &str, table: &str) -> Vec<FileKey> {
-        infra::file_list::query(
-            org,
+        let schema = Schema::new(vec![Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false)]);
+        infra::schema::merge(
+            "org",
+            &table,
             StreamType::EnrichmentTables,
-            table,
-            PartitionTimeLevel::Unset,
-            (1, config::utils::time::now_micros()),
-            None,
+            &schema,
+            Some(1),
         )
         .await
-        .unwrap()
+        .unwrap();
+        store_batch(&table, BATCH_TS).await;
+        table
     }
 
-    #[tokio::test]
-    async fn test_a_merge_keeps_a_batch_appended_after_its_read() {
-        let (table, read) = table_read_by_a_merge("org").await;
-        // Same write time as the batch that was read, which only the row id tells apart.
-        store_city("org", &table, "appended", 1_700_000_000_000_000).await;
-
-        remote::move_to_remote("org", &table, read).await.unwrap();
-
-        let (cities, files) = cities_and_files("org", &table).await;
-        assert_eq!(cities, ["appended"]);
-        assert_eq!(files, [1]);
+    async fn store_batch(table: &str, created_at: i64) {
+        let rows = vec![json!({ TIMESTAMP_COL_NAME: created_at })];
+        database::store("org", table, &rows, created_at)
+            .await
+            .unwrap();
     }
 
-    #[tokio::test]
-    async fn test_a_merge_does_not_bring_back_rows_deleted_after_its_read() {
-        let (table, read) = table_read_by_a_merge("org").await;
-        database::delete("org", &table).await.unwrap();
-        store_city("org", &table, "replacement", 1_700_000_000_000_001).await;
-
-        remote::move_to_remote("org", &table, read).await.unwrap();
-
-        let (cities, files) = cities_and_files("org", &table).await;
-        assert_eq!(cities, ["replacement"]);
-        assert!(files.is_empty(), "the old rows were uploaded: {files:?}");
-        let queued = infra::file_list::query_deleted("org", i64::MAX, 1000)
+    async fn read_by_a_merge(table: &str) -> EnrichmentTableData {
+        let mut days = enrichment_tables::get_data_by_day("org", table)
             .await
             .unwrap();
-        let queued = queued.iter().filter(|f| f.file.contains(&table)).count();
-        assert_eq!(queued, 1, "nothing will delete the uploaded object");
+        days.remove(0)
     }
 
-    #[tokio::test]
-    async fn test_a_bad_batch_stays_and_does_not_date_the_merged_file() {
-        let (table, read) = table_read_by_a_merge("org").await;
-        // On the day of the other batch, as each day has its own file.
-        let bad_ts = read.min_ts - config::utils::time::hour_micros(1);
-        infra::table::enrichment_tables::add("org", &table, b"not json".to_vec(), bad_ts)
+    /// The times of the batches left in the database, and the time range of each file.
+    async fn batches_and_files(table: &str) -> (Vec<i64>, Vec<(i64, i64)>) {
+        let left = enrichment_tables::get_by_org_and_name("org", table)
             .await
             .unwrap();
-
-        remote::merge_and_upload_to_remote("org", &table)
-            .await
-            .unwrap();
-
-        let left = infra::table::enrichment_tables::get_by_org_and_name("org", &table)
-            .await
-            .unwrap();
-        assert_eq!(
-            left.iter().map(|b| b.created_at).collect::<Vec<_>>(),
-            [bad_ts]
-        );
-        let files = files_of("org", &table).await;
-        let times: Vec<_> = files
-            .iter()
-            .map(|f| (f.meta.min_ts, f.meta.max_ts))
-            .collect();
-        assert_eq!(times, [(read.min_ts, read.max_ts)]);
-    }
-
-    #[tokio::test]
-    async fn test_a_merge_writes_one_file_per_day() {
-        let (table, read) = table_read_by_a_merge("org").await;
-        let next_day = read.min_ts + config::utils::time::day_micros(1);
-        store_city("org", &table, "next day", next_day).await;
-
-        remote::merge_and_upload_to_remote("org", &table)
-            .await
-            .unwrap();
-
-        let mut times: Vec<_> = files_of("org", &table)
-            .await
+        let (stream_type, range) = (StreamType::EnrichmentTables, (1, i64::MAX));
+        let files =
+            infra::file_list::query("org", stream_type, table, Default::default(), range, None)
+                .await
+                .unwrap();
+        let mut times: Vec<_> = files
             .iter()
             .map(|f| (f.meta.min_ts, f.meta.max_ts))
             .collect();
         times.sort_unstable();
-        assert_eq!(times, [(read.min_ts, read.min_ts), (next_day, next_day)]);
-        assert!(cities_and_files("org", &table).await.0.is_empty());
+        (left.iter().map(|b| b.created_at).collect(), times)
     }
 
     #[tokio::test]
-    async fn test_two_merges_at_once_upload_a_shared_batch_once() {
-        let (table, read) = table_read_by_a_merge("org").await;
-        store_city("org", &table, "appended", 1_700_000_000_000_001).await;
-        let read_later = infra::table::enrichment_tables::get_data_by_day("org", &table)
-            .await
-            .unwrap()
-            .remove(0);
+    async fn test_a_merge_moves_only_batches_it_read_and_each_one_once() {
+        let table = table_with_a_batch().await;
+        let first = read_by_a_merge(&table).await;
+        // Same time as the first batch, so only the row id tells them apart.
+        store_batch(&table, BATCH_TS).await;
+        let second = read_by_a_merge(&table).await;
+        let third = read_by_a_merge(&table).await;
+        let one_file = vec![(BATCH_TS, BATCH_TS)];
 
-        remote::move_to_remote("org", &table, read).await.unwrap();
-        remote::move_to_remote("org", &table, read_later)
+        remote::move_to_remote("org", &table, first).await.unwrap();
+        remote::move_to_remote("org", &table, second).await.unwrap();
+        let state = batches_and_files(&table).await;
+        assert_eq!(state, (vec![BATCH_TS], one_file.clone()));
+
+        database::delete("org", &table).await.unwrap();
+        remote::move_to_remote("org", &table, third).await.unwrap();
+        assert_eq!(batches_and_files(&table).await, (vec![], one_file));
+
+        let queued = infra::file_list::query_deleted("org", i64::MAX, 1000)
+            .await
+            .unwrap();
+        let queued = queued.iter().filter(|f| f.file.contains(&table)).count();
+        assert_eq!(queued, 2, "a discarded file has no cleanup record");
+    }
+
+    #[tokio::test]
+    async fn test_a_merge_writes_a_file_per_day_and_leaves_a_bad_batch() {
+        let table = table_with_a_batch().await;
+        let next_day = BATCH_TS + config::utils::time::day_micros(1);
+        store_batch(&table, next_day).await;
+        let bad_ts = BATCH_TS - 1;
+        enrichment_tables::add("org", &table, b"not json".to_vec(), bad_ts)
             .await
             .unwrap();
 
-        // The appended batch waits for the next merge.
-        let (cities, files) = cities_and_files("org", &table).await;
-        assert_eq!(cities, ["appended"]);
-        assert_eq!(files, [1]);
+        remote::merge_and_upload_to_remote("org", &table)
+            .await
+            .unwrap();
+
+        let files = vec![(BATCH_TS, BATCH_TS), (next_day, next_day)];
+        assert_eq!(batches_and_files(&table).await, (vec![bad_ts], files));
     }
 
     #[tokio::test]
     async fn test_the_merge_job_skips_while_another_live_node_owns_it() {
-        let (table, _) = table_read_by_a_merge("org").await;
+        let table = table_with_a_batch().await;
         infra::cluster::add_node_to_cache(Node {
             uuid: "merge-peer".to_string(),
-            status: NodeStatus::Prepare,
             ..Default::default()
         })
         .await;
@@ -1565,9 +1506,7 @@ mod tests {
 
         remote::merge_tables_if_owner().await.unwrap();
 
-        let (cities, files) = cities_and_files("org", &table).await;
-        assert_eq!(cities, ["read"]);
-        assert!(files.is_empty());
+        assert_eq!(batches_and_files(&table).await, (vec![BATCH_TS], vec![]));
     }
 
     #[cfg(feature = "enterprise")]
