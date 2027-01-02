@@ -115,7 +115,14 @@ export const incidentZone = (timezone?: string) =>
   "UTC";
 const dateTime = (zone: string, us: number, format = "MMM D, HH:mm:ss") =>
   formatTimestampInTimezone(us, format, zone);
-export const incidentTime = (zone: string, us: number) => dateTime(zone, us, "YYYY-MM-DD HH:mm");
+const thisYear = (zone: string, us: number) =>
+  dateTime(zone, us, "YYYY") === dateTime(zone, Date.now() * 1000, "YYYY");
+/** "Dec 9", with the year once it is not this one. */
+export const incidentDay = (zone: string, us: number) =>
+  dateTime(zone, us, thisYear(zone, us) ? "MMM D" : "MMM D, YYYY");
+/** "Dec 9, 16:03", the way the analysis and the timeline write a time. */
+export const incidentTime = (zone: string, us: number) =>
+  `${incidentDay(zone, us)}, ${dateTime(zone, us, "HH:mm")}`;
 export const incidentRangeEnd = (zone: string, first: number, last: number) =>
   dateTime(zone, first, "YYYY-MM-DD") === dateTime(zone, last, "YYYY-MM-DD")
     ? dateTime(zone, last, "HH:mm")

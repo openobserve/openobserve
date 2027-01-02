@@ -13131,7 +13131,6 @@
         "cancelledByChecks": "{user}が{duration}後に{time} UTCにキャンセルしました。{total}件中{done}件のチェックが完了しました。以下の部分的な結果は判定ではありません。",
         "cancelledAtChecks": "{duration}後に{time} UTCにキャンセルされました。{total}件中{done}件のチェックが完了しました。以下の部分的な結果は判定ではありません。",
         "loadingReport": "レポートを読み込み中…",
-        "readFullReport": "レポートタブで完全なレポートを確認してください",
         "reportLoadFailedTitle": "レポートを読み込めませんでした",
         "reportAfterRunText": "エージェントはまだ確認中です。その手順は、インシデント分析タブの調査スレッドに随時表示されます。",
         "noReportTitle": "この実行のレポートはありません",

@@ -989,6 +989,7 @@ pub(crate) mod tests {
                     status: IncidentStatus::Resolved,
                     verdict: None,
                     reason: None,
+                    resolution: None,
                 }),
             )
             .await;

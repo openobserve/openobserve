@@ -16,7 +16,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <div
-    class="correlated-logs-table relative flex h-full w-full flex-col overflow-hidden"
+    class="correlated-logs-table relative flex h-full w-full flex-col"
+    :class="props.stickyPagination ? 'overflow-clip' : 'overflow-hidden'"
     data-test="correlated-logs-table"
   >
     <!-- Header with Inline Filters -->
@@ -145,6 +146,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <!-- Source event + chips -->
     <CorrelationEventHeader
+      v-if="!props.hideHeader"
       :source-event="props.sourceEvent"
       :context-chips="unifiedChips"
       :semantic-groups="chipSemanticGroups"
@@ -169,7 +171,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </CorrelationEventHeader>
 
     <!-- Main Content Area -->
-    <div class="relative flex-1 overflow-hidden">
+    <div
+      class="relative flex-1"
+      :class="props.stickyPagination ? 'min-h-0 overflow-clip' : 'overflow-hidden'"
+    >
       <!-- Logs Table or Skeleton -->
       <div class="flex h-full flex-col">
         <div class="logs-table-container w-full flex-1 overflow-auto">
@@ -199,6 +204,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @close-column="handleCloseColumn"
             @column-order-change="handleColumnOrderChange"
             @update:expandedIds="onCorrelatedExpandedIdsChange"
+            @row-mouseenter="(row: LogEntry) => emit('rowHover', row[correlatedTimestampCol])"
+            @row-mouseleave="emit('rowHover', null)"
           >
             <template
               v-for="col in tableColumns"
@@ -206,7 +213,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               #[`cell-${col.id}`]="{ row, value }"
             >
               <span
-                v-if="correlatedCellHtml(col.id, row)"
+                v-if="col.id === MESSAGE_COLUMN && isErrorLog(row)"
+                class="text-severity-error-color"
+                data-test="correlated-logs-table-error-line"
+                ><OIcon
+                  name="error-outline"
+                  size="xs"
+                  class="me-1 align-text-bottom"
+                  aria-hidden="true"
+                /><span class="sr-only">{{ t("alerts.incidents.v8.telemetry.errorLine") }}</span
+                >{{ value }}</span
+              >
+              <span
+                v-else-if="correlatedCellHtml(col.id, row)"
                 class="log-cell-html"
                 v-html="correlatedCellHtml(col.id, row)"
               />
@@ -278,6 +297,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <p class="max-w-md text-center text-base opacity-70">
               {{ error || t("correlation.logs.errorDetails") }}
             </p>
+            <OButton
+              v-if="props.readable"
+              variant="outline"
+              size="sm"
+              icon-left="refresh"
+              class="mt-3"
+              data-test="correlated-logs-table-retry"
+              @click="fetchCorrelatedLogs"
+              >{{ t("common.retry") }}</OButton
+            >
           </div>
 
           <div v-else-if="noLogStreams" class="min-h-80">
@@ -304,7 +333,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <!-- Pagination bar -->
         <div
           v-if="hasResults && totalPages > 1"
-          class="border-card-glass-border bg-card-glass-bg flex shrink-0 items-center justify-between border-t border-solid px-4 py-2 text-xs"
+          class="border-card-glass-border flex shrink-0 items-center justify-between border-t border-solid px-4 py-2 text-xs"
+          :class="
+            props.stickyPagination ? 'bg-surface-base sticky bottom-0 z-30' : 'bg-card-glass-bg'
+          "
           data-test="correlated-logs-pagination"
         >
           <span class="opacity-60">
@@ -328,11 +360,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, watch } from "vue";
-import {
-  SUBJECT_BUTTONS_BY_SET,
-  resolveSetId,
-  type SubjectButtonSpec,
-} from "@/composables/useMetricSubjectButtons";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useStore } from "vuex";
 import { useTraceNavigate } from "@/plugins/traces/composables/useTraceNavigation";
@@ -343,7 +370,7 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import { useCorrelatedLogs } from "@/composables/useCorrelatedLogs";
-import type { CorrelatedLogsProps } from "@/composables/useCorrelatedLogs";
+import type { CorrelatedLogsProps, LogEntry } from "@/composables/useCorrelatedLogs";
 import { useServiceCorrelation } from "@/composables/useServiceCorrelation";
 import OTable from "@/lib/core/Table/OTable.vue";
 import JsonPreview from "@/plugins/logs/JsonPreview.vue";
@@ -365,8 +392,8 @@ import { timestampToTimezoneDate } from "@/utils/timezone";
 import { copyToClipboard } from "@/utils/clipboard";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
-import { correlatedByKeys, correlatedByLabel, useLocationDimensions } from "./correlationHeader";
-import { groupsForChips } from "@/services/service_streams";
+import { useCorrelatedByChips } from "./useCorrelatedByChips";
+import { isErrorLog, logMessage } from "./readableLogs";
 import { byString } from "@/utils/json";
 import { searchState } from "@/composables/useLogs/searchState";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
@@ -384,11 +411,23 @@ import {
 import { buildStreamNameColumn } from "@/utils/logs/streamNameColumn";
 
 // Props
-const props = defineProps<CorrelatedLogsProps>();
+const props = defineProps<
+  CorrelatedLogsProps & {
+    /** Columns are time, stream and message; fields the user adds are remembered apart from the default view. */
+    readable?: boolean;
+    /** The host shows the "Correlated by" chips and the wrap button itself. */
+    hideHeader?: boolean;
+    /** Keeps the pager in view while the host scrolls the table. */
+    stickyPagination?: boolean;
+  }
+>();
+const wrapTableCells = defineModel<boolean>("wrap", { default: false });
 
 // Emits
 const emit = defineEmits<{
   addSearchTerm: [field: string | number, fieldValue: string | number | boolean, action: string];
+  /** The time of the line the pointer is on, in microseconds. */
+  rowHover: [timestamp: number | null];
 }>();
 
 // Composables
@@ -439,7 +478,6 @@ const coarsePointer =
 const rowHeight = computed(() => logsRowHeightFor(coarsePointer || isMobile.value));
 
 // Component state
-const wrapTableCells = ref(false);
 const expandedRows = ref<any[]>([]);
 const selectedFields = ref<any[]>([]);
 const visibleColumns = ref<Set<string>>(new Set());
@@ -461,8 +499,12 @@ let resizeObserver: ResizeObserver | null = null;
 let isResizeObserverNeeded = true;
 
 // Storage keys for persisting state
-const STORAGE_KEY_COLUMNS = "correlatedLogs_visibleColumns";
-const STORAGE_KEY_ORDER = "correlatedLogs_columnOrder";
+const STORAGE_KEY_COLUMNS = props.readable
+  ? "correlatedLogs_readable_visibleColumns"
+  : "correlatedLogs_visibleColumns";
+const STORAGE_KEY_ORDER = props.readable
+  ? "correlatedLogs_readable_columnOrder"
+  : "correlatedLogs_columnOrder";
 
 // Load saved column state from localStorage
 const loadColumnState = () => {
@@ -740,7 +782,7 @@ const initializeVisibleColumns = (fields: string[]) => {
   );
   if (timestampField) defaults.add(timestampField);
 
-  for (const keyField of defaultLogFields.value) {
+  for (const keyField of props.readable ? [] : defaultLogFields.value) {
     if (fields.includes(keyField)) defaults.add(keyField);
   }
 
@@ -895,6 +937,19 @@ const sourceColumn = () => ({
   },
 });
 
+const MESSAGE_COLUMN = "log_message";
+const messageColumn = () => ({
+  ...sourceColumn(),
+  name: MESSAGE_COLUMN,
+  id: MESSAGE_COLUMN,
+  accessorFn: (row: any) => logMessage(row, ftsFields.value),
+  header: t("alerts.sections.advanced.message"),
+});
+const readableTimeColumn = (field: string) => {
+  const header = raw(`${t("alerts.timeLabel")} (${store.state.timezone})`);
+  return { ...timestampColumn(field), label: header, header };
+};
+
 // A new field set remounts the table, so a header drag cannot leave the source column mid-row.
 const tableKey = computed(
   () => `page-${currentPage.value}-${[...visibleFields.value].sort().join(",")}`,
@@ -903,16 +958,18 @@ const tableKey = computed(
 const tableColumns = computed<OTableColumnDef<any>[]>(() => {
   const columns: any[] = [];
   visibleFields.value.forEach((field) => {
-    columns.push(field === "_timestamp" ? timestampColumn(field) : fieldColumn(field));
+    if (field !== "_timestamp") columns.push(fieldColumn(field));
+    else columns.push(props.readable ? readableTimeColumn(field) : timestampColumn(field));
   });
-  if (isMultiStream.value) {
+  if (isMultiStream.value || props.readable) {
     const timestampIndex = columns.findIndex((col) => col.id === "_timestamp");
     columns.splice(timestampIndex + 1, 0, {
       ...buildStreamNameColumn(CORRELATED_STREAM_FIELD),
+      ...(props.readable ? { header: t("alerts.streamName") } : {}),
       meta: { closable: false, showWrap: false, wrapContent: false },
     });
   }
-  columns.push(sourceColumn());
+  columns.push(props.readable ? messageColumn() : sourceColumn());
   return columns;
 });
 
@@ -1065,8 +1122,9 @@ const handleColumnOrderChange = (newOrder: string[]) => {
     return;
   }
 
-  // Only real fields are stored; the stream and source columns are placed by tableColumns.
-  const fieldOrder = newOrder.filter((id) => id !== "source" && id !== CORRELATED_STREAM_FIELD);
+  // Only real fields are stored; the stream, source and message columns are placed by tableColumns.
+  const placed = new Set(["source", CORRELATED_STREAM_FIELD, MESSAGE_COLUMN]);
+  const fieldOrder = newOrder.filter((id) => !placed.has(id));
 
   // Check if order actually changed to prevent recursive updates
   const currentOrder = JSON.stringify(columnOrder.value);
@@ -1267,102 +1325,9 @@ watch(
   { deep: true },
 );
 
-// ── Chip row ───────────────────────────────────────────────────────────────
-
-const LABEL_ACRONYMS = new Set([
-  "aws",
-  "ecs",
-  "gcp",
-  "iam",
-  "vpc",
-  "rds",
-  "s3",
-  "ec2",
-  "id",
-  "url",
-  "uri",
-  "ip",
-  "dns",
-  "ssl",
-  "tls",
-  "tcp",
-  "udp",
-  "api",
-  "cpu",
-  "gpu",
-  "ram",
-  "ssd",
-  "hdd",
-  "io",
-  "k8s",
-  "faas",
-  "otel",
-  "sql",
-  "http",
-  "https",
-]);
-const titleCaseWord = (w: string) => {
-  if (!w) return w;
-  if (LABEL_ACRONYMS.has(w.toLowerCase())) return w.toUpperCase();
-  if (/^k8s$/i.test(w)) return "K8s";
-  return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
-};
-const titleCase = (s: string) => s.split(/\s+/).map(titleCaseWord).join(" ");
-
-const dimensionDisplayLabel = (key: string): string => titleCase(key.replace(/[-_.]/g, " "));
-
-const toChipString = (v: unknown): string | null => {
-  if (v == null) return null;
-  if (typeof v === "string") return v;
-  if (typeof v === "number" || typeof v === "boolean") return String(v);
-  return null;
-};
-
-const chipDimensionSource = computed<Record<string, string>>(() => {
-  const src =
-    props.chipDimensions && Object.keys(props.chipDimensions).length > 0
-      ? props.chipDimensions
-      : { ...(props.matchedDimensions ?? {}), ...(props.additionalDimensions ?? {}) };
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(src)) {
-    const s = toChipString(v);
-    if (s !== null && s !== "" && s !== SELECT_ALL_VALUE) out[k] = s;
-  }
-  return out;
-});
-
-type DimensionChip = import("./CorrelationEventHeader.vue").DimensionChip;
-
-const subjectSemanticIds = computed<Set<string>>(() => {
-  if (!props.matchedSetId) return new Set();
-  const canonical = resolveSetId(props.matchedSetId);
-  const specs = canonical ? SUBJECT_BUTTONS_BY_SET[canonical] : undefined;
-  return specs?.length
-    ? new Set(specs.flatMap((s: SubjectButtonSpec) => s.semanticIds))
-    : new Set();
-});
-
-const locationIds = useLocationDimensions(
+const { chips: unifiedChips, groups: chipSemanticGroups } = useCorrelatedByChips(
   computed(() => store.state.selectedOrganization.identifier),
-);
-const chipSemanticGroups = computed(() =>
-  groupsForChips(props.semanticGroups ?? [], props.chipGroups),
-);
-const unifiedChips = computed<DimensionChip[]>(() =>
-  correlatedByKeys(
-    Object.keys(chipDimensionSource.value).filter((key) => !subjectSemanticIds.value.has(key)),
-    props.logStreams,
-    chipSemanticGroups.value,
-    locationIds.value,
-  ).map(
-    (key) =>
-      ({
-        key,
-        label: raw(correlatedByLabel(key, chipSemanticGroups.value) ?? dimensionDisplayLabel(key)),
-        value: chipDimensionSource.value[key],
-        kind: "context" as DimensionChip["kind"],
-      }) as DimensionChip,
-  ),
+  props,
 );
 </script>
 

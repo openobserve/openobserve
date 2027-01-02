@@ -55,7 +55,7 @@ export interface RcaCellOptions {
   lockedReason?: I18nText;
   /** Epoch milliseconds. */
   now: number;
-  /** Zone of the "until HH:mm <zone>" answer deadline; UTC when not given. */
+  /** Zone of the "until <time> <zone>" answer deadline; UTC when not given. */
   timezone?: string;
   /** The band reads "Medium confidence": the detail shares one chip with the label, so a bare "Medium" is ambiguous. */
   namedBand?: boolean;
@@ -74,9 +74,15 @@ export function humanizeElapsed(ms: number): string {
   return `${Math.floor(hours / 24)}d`;
 }
 
-/** "18:49 GMT+5:30": the viewer's zone, named because the other RCA times are UTC. */
-export const formatRcaLocalClock = (us: number, timezone: string): string =>
-  `${formatTimestampInTimezone(us, "HH:mm", timezone)} ${timezoneAbbr(timezone, new Date(us / 1000))}`;
+/** "18:49 GMT+5:30": the viewer's zone, named because the agent writes its own times in UTC. */
+export const formatRcaLocalClock = (us: number, timezone: string, format = "HH:mm"): string =>
+  `${formatTimestampInTimezone(us, format, timezone)} ${timezoneAbbr(timezone, new Date(us / 1000))}`;
+
+/** An answer deadline: "13:00 UTC", with its date once that is not today. */
+export const formatRcaDeadline = (us: number, timezone: string, now: number): string => {
+  const day = (at: number) => formatTimestampInTimezone(at, "YYYY-MM-DD", timezone);
+  return formatRcaLocalClock(us, timezone, day(us) === day(now * 1000) ? "HH:mm" : "MMM D, HH:mm");
+};
 
 /** "a.rao@acme.io" → "a.rao"; a value without "@" is returned unchanged. */
 export function userLocalPart(user: string): string {
@@ -270,7 +276,7 @@ export function rcaCellModel(
           raw(rca.summary.detail),
           deadline
             ? gt("alerts.incidents.aiAnalysis.until", {
-                time: formatRcaLocalClock(deadline, timezone),
+                time: formatRcaDeadline(deadline, timezone, now),
               })
             : EMPTY,
         ),

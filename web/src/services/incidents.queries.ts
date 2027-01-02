@@ -14,7 +14,12 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { mutationOptions, queryOptions } from "@tanstack/vue-query";
-import incidents, { type Incident } from "./incidents";
+import incidents, {
+  type Incident,
+  type IncidentListQuery,
+  type IncidentResolution,
+  type IncidentStatusUpdateInput,
+} from "./incidents";
 import type { AckAlertResponse, UnackAlertResponse } from "@/ts/interfaces/alert";
 import { incidentKeys } from "./incidents.querykeys";
 import { oneAckScopes } from "./alerts.querykeys";
@@ -24,6 +29,14 @@ export const incidentsQuery = (org: string, status: string, limit: number, offse
   queryOptions({
     queryKey: incidentKeys.list(org, status, limit, offset),
     queryFn: async () => (await incidents.list(org, status, limit, offset)).data,
+    staleTime: LIVE_STALE_TIME,
+  });
+
+/** One list page under every filter; each filter is part of the key. */
+export const incidentListQuery = (org: string, query: IncidentListQuery = {}) =>
+  queryOptions({
+    queryKey: incidentKeys.page(org, query),
+    queryFn: async () => (await incidents.listPage(org, query)).data,
     staleTime: LIVE_STALE_TIME,
   });
 
@@ -63,9 +76,11 @@ export const setIncidentStatus = (
   id: string,
   status: "open" | "acknowledged" | "resolved",
   from?: "open" | "acknowledged" | "resolved",
+  resolution?: IncidentResolution,
 ): Promise<IncidentStatusWrite> => {
   if (status === "acknowledged") return incidents.acknowledge(org, id);
   if (status === "open" && from === "acknowledged") return incidents.unacknowledge(org, id);
+  if (status === "resolved" && resolution) return incidents.resolve(org, id, resolution);
   return incidents.updateStatus(org, id, status);
 };
 
@@ -76,7 +91,11 @@ export const updateIncidentStatusMutation = (org: string) =>
       id: string;
       status: "open" | "acknowledged" | "resolved";
       from?: "open" | "acknowledged" | "resolved";
-    }) => setIncidentStatus(org, vars.id, vars.status, vars.from),
+      /** For a toast's undo, which can outlive a switch to another organization. */
+      org?: string;
+      /** Only read when `status` is resolved. */
+      resolution?: IncidentResolution;
+    }) => setIncidentStatus(vars.org ?? org, vars.id, vars.status, vars.from, vars.resolution),
     // The drawer reads the response to update its own header and toasts itself.
     meta: { invalidates: oneAckScopes(org), silentError: true },
   });
@@ -85,5 +104,20 @@ export const updateIncidentMutation = (org: string) =>
   mutationOptions({
     mutationFn: (vars: { id: string; updates: { title?: string; severity?: string } }) =>
       incidents.updateIncident(org, vars.id, vars.updates),
+    meta: { invalidates: [incidentKeys.all(org)], silentError: true },
+  });
+
+/** `email` empty removes the owner. */
+export const assignIncidentMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: (vars: { id: string; email: string }) =>
+      incidents.assignOwner(org, vars.id, vars.email),
+    meta: { invalidates: [incidentKeys.all(org)], silentError: true },
+  });
+
+export const postIncidentStatusUpdateMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: (vars: { id: string; update: IncidentStatusUpdateInput }) =>
+      incidents.postStatusUpdate(org, vars.id, vars.update),
     meta: { invalidates: [incidentKeys.all(org)], silentError: true },
   });

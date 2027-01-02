@@ -17,8 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import type * as ConsentModule from "@/composables/usePaidOverageConsent";
 
-const { toastMock, awsConfig, promptForConsent, follow } = vi.hoisted(() => ({
-  follow: vi.fn(),
+const { toastMock, awsConfig, promptForConsent } = vi.hoisted(() => ({
   toastMock: vi.fn(),
   awsConfig: { isCloud: "false", isEnterprise: "true" },
   promptForConsent: vi.fn(),
@@ -31,7 +30,6 @@ vi.mock("@/composables/usePaidOverageConsent", async (importOriginal) => ({
 }));
 vi.mock("@/services/incidents", () => ({ default: { triggerRca: vi.fn() } }));
 vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: toastMock }));
-vi.mock("@/components/ai-assistant/shell/rcaFollow", () => ({ useRcaFollow: () => ({ follow }) }));
 
 import incidentsService, { type Incident } from "@/services/incidents";
 import store from "@/test/unit/helpers/store";
@@ -238,7 +236,7 @@ describe("IncidentAiAnalysisCell (RR-33)", () => {
     expect(wrapper.text()).not.toContain("quota_exceeded");
   });
 
-  describe("v7: Follow in thread", () => {
+  describe("the analysis beside the list", () => {
     const mountWith = (rca: Incident["rca"]) =>
       mount(IncidentAiAnalysisCell, {
         props: { incident: { ...incident, rca }, rcaEnabled: true, now: Date.now() },
@@ -246,32 +244,80 @@ describe("IncidentAiAnalysisCell (RR-33)", () => {
       });
 
     it.each(["running", "completed"] as const)(
-      "a %s run offers Follow in thread, which follows that run in the assistant",
+      "a %s run offers its analysis in the panel, without opening the incident",
       async (state) => {
         const wrapper = mountWith(rcaSummary({ run_id: "run-7", state }));
-        const button = wrapper.get('[data-test="incident-ai-analysis-follow-btn"]');
+        const button = wrapper.get('[data-test="incident-ai-analysis-panel-btn"]');
 
-        expect(button.attributes("aria-label")).toBe("Follow in thread");
+        expect(button.attributes("aria-label")).toBe("Open the analysis beside the list");
         await button.trigger("click");
-        expect(follow).toHaveBeenCalledWith(
-          { org: "default", incidentId: "inc-1", runId: "run-7" },
-          button.element,
-        );
+        expect(wrapper.emitted("panel")).toHaveLength(1);
         expect(triggerRca).not.toHaveBeenCalled();
         expect(wrapper.emitted("open")).toBeUndefined();
       },
     );
 
-    it("Follow in thread is a named icon button on the chip's line, and reachable by keyboard", () => {
+    it("the chat icon is a keyboard-reachable button that says the panel is open", async () => {
       const wrapper = mountWith(rcaSummary({ run_id: "run-7", state: "completed" }));
-      const button = wrapper.get('[data-test="incident-ai-analysis-follow-btn"]');
+      const button = wrapper.get('[data-test="incident-ai-analysis-panel-btn"]');
 
       expect(button.element.tagName).toBe("BUTTON");
-      expect(button.attributes("aria-label")).toBe("Follow in thread");
       expect(button.attributes("tabindex")).not.toBe("-1");
+      expect(button.attributes("data-incident-panel-btn")).toBe("inc-1");
+      expect(button.attributes("aria-pressed")).toBe("false");
+
+      await wrapper.setProps({ panelOpen: true });
+      expect(button.attributes("aria-pressed")).toBe("true");
+      expect(button.attributes("aria-label")).toBe("Close the analysis");
     });
 
-    it("keeps the cell on one line: one chip carries the state and its detail, and the table's run-together tooltip stays off", () => {
+    it("shows the cause in up to two lines with its confidence as bars and as words", async () => {
+      const wrapper = mountWith(
+        rcaSummary({
+          state: "completed",
+          outcome: "root_cause_identified",
+          confidence: "medium",
+          summary: { headline: "A new image uses more memory" },
+        }),
+      );
+      const headline = wrapper.get('[data-test="incident-ai-analysis-headline"]');
+
+      expect(headline.get(".line-clamp-2").text()).toBe("A new image uses more memory");
+      expect(headline.get(".sr-only").text()).toBe("Root cause identified · Medium confidence");
+      const bars = headline.get('[data-test="incident-ai-analysis-bars"]');
+      expect(bars.findAll("span").map((bar) => bar.classes("opacity-25"))).toEqual([
+        false,
+        false,
+        true,
+      ]);
+
+      await wrapper.get('[data-test="incident-ai-analysis-label"]').trigger("click");
+      expect(wrapper.emitted("open")).toHaveLength(1);
+      expect(wrapper.emitted("panel")).toBeUndefined();
+    });
+
+    it("keeps the earlier cause and says the re-run failed", () => {
+      const wrapper = mountWith(
+        rcaSummary({
+          state: "failed",
+          summary: {
+            previous: {
+              run_id: "run-1",
+              outcome: "root_cause_identified",
+              confidence: "high",
+              ended_at: 0,
+              headline: "A bad config map",
+            },
+          },
+        }),
+      );
+      const headline = wrapper.get('[data-test="incident-ai-analysis-headline"]').text();
+
+      expect(headline).toContain("A bad config map");
+      expect(headline).toContain("re-run failed");
+    });
+
+    it("keeps the cell on one row: one chip carries the state and its detail, and the table's run-together tooltip stays off", () => {
       const wrapper = mountWith(
         rcaSummary({
           state: "failed",
@@ -296,7 +342,7 @@ describe("IncidentAiAnalysisCell (RR-33)", () => {
       expect(chip.text().replace(/\s+/g, " ")).toBe(
         "Root cause identified · High confidence · re-run failed",
       );
-      expect(chip.get(".truncate").exists()).toBe(true);
+      expect(chip.get(".line-clamp-2").exists()).toBe(true);
     });
 
     it.each([
@@ -366,10 +412,10 @@ describe("IncidentAiAnalysisCell (RR-33)", () => {
       });
     });
 
-    it("an incident with no run keeps Analyze and has no Follow in thread", () => {
+    it("an incident with no run keeps Analyze and has no chat icon", () => {
       const wrapper = mountWith(null);
 
-      expect(wrapper.find('[data-test="incident-ai-analysis-follow-btn"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="incident-ai-analysis-panel-btn"]').exists()).toBe(false);
       expect(wrapper.find('[data-test="incident-ai-analysis-analyze-btn"]').exists()).toBe(true);
     });
   });

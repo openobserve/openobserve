@@ -125,7 +125,12 @@ describe("alertRowFilter", () => {
     {
       case: "one WHERE",
       alerts: ["SELECT count(*) FROM \"app_logs\" WHERE level = 'error'"],
-      want: { blocked: false, where: "level = 'error'", fields: { level: "error" } },
+      want: {
+        blocked: false,
+        where: "level = 'error'",
+        fields: { level: "error" },
+        pinned: { level: "error" },
+      },
     },
     {
       case: "the OR of two WHEREs",
@@ -133,17 +138,44 @@ describe("alertRowFilter", () => {
         "SELECT count(*) FROM app_logs WHERE level = 'error'",
         "SELECT count(*) FROM app_logs WHERE code >= 500",
       ],
-      want: { blocked: false, where: "(level = 'error') OR (code >= 500)" },
+      want: { blocked: false, where: "(level = 'error') OR (code >= 500)", pinned: {} },
+    },
+    {
+      case: "what two WHEREs share",
+      alerts: [
+        "SELECT count(*) FROM app_logs WHERE service = 'api' AND level = 'error'",
+        "SELECT count(*) FROM app_logs WHERE service = 'api' AND level = 'fatal'",
+      ],
+      want: {
+        blocked: false,
+        where: "(service = 'api' AND level = 'error') OR (service = 'api' AND level = 'fatal')",
+        pinned: { service: "api" },
+      },
+    },
+    {
+      case: "an OR inside one WHERE",
+      alerts: ["SELECT count(*) FROM app_logs WHERE level = 'error' OR code = 500"],
+      want: { blocked: false, where: "level = 'error' OR code = 500", pinned: {} },
     },
     {
       case: "a quoted column",
       alerts: ["SELECT count(*) FROM app_logs WHERE \"Level\" = 'error'"],
-      want: { blocked: false, where: "\"Level\" = 'error'", fields: { Level: "error" } },
+      want: {
+        blocked: false,
+        where: "\"Level\" = 'error'",
+        fields: { Level: "error" },
+        pinned: { Level: "error" },
+      },
     },
     {
       case: "a backtick column beside a backtick in a string",
       alerts: ["SELECT count(*) FROM app_logs WHERE `Level` = 'a`b'"],
-      want: { blocked: false, where: "\"Level\" = 'a`b'", fields: { Level: "a`b" } },
+      want: {
+        blocked: false,
+        where: "\"Level\" = 'a`b'",
+        fields: { Level: "a`b" },
+        pinned: { Level: "a`b" },
+      },
     },
     {
       case: "an AND of equalities",
@@ -152,12 +184,17 @@ describe("alertRowFilter", () => {
         blocked: false,
         where: "level = 'error' AND code = 500",
         fields: { level: "error", code: "500" },
+        pinned: { level: "error", code: "500" },
       },
     },
     {
       case: "a range, which no field value holds",
       alerts: ["SELECT count(*) FROM app_logs WHERE level = 'error' AND code >= 500"],
-      want: { blocked: false, where: "level = 'error' AND code >= 500" },
+      want: {
+        blocked: false,
+        where: "level = 'error' AND code >= 500",
+        pinned: { level: "error" },
+      },
     },
     { case: "no WHERE", alerts: ["SELECT count(*) FROM app_logs"], want: { blocked: false } },
     {

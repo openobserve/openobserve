@@ -43,8 +43,11 @@ export function useMapIncidentNav() {
       query: { org_identifier: org() },
     });
 
+  const openTraceSetup = () =>
+    router.push({ name: "ingestTraces", query: { org_identifier: org() } });
+
   // Only an enterprise build registers the map's route; a cloud build may set isCloud alone.
   const mapBuilt = config.isEnterprise == "true";
 
-  return { openIncident, openMap, mapBuilt };
+  return { openIncident, openMap, openTraceSetup, mapBuilt };
 }

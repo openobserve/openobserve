@@ -240,6 +240,10 @@ pub(crate) async fn open_case<C: ConnectionTrait>(db: &C, id: &str, opened_at: i
         verdict: None,
         resolved_by: None,
         triaged_at: None,
+        resolve_cause: None,
+        resolve_note: None,
+        opening_alert_id: None,
+        repeat_key: None,
     }
     .into_active_model()
     .insert(db)

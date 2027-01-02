@@ -14,9 +14,10 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { orgKey } from "@/composables/query/keys";
+import { stableFilters } from "@/composables/query/queryClient";
 
 /**
- * Keys only, dependency-free apart from `orgKey`, so a write in another domain
+ * Keys only, dependency-free apart from the key helpers, so a write in another domain
  * can drop this scope without importing this domain's transport — and so two
  * domains invalidating each other cannot form an import cycle.
  *
@@ -26,6 +27,14 @@ export const incidentKeys = {
   all: (org: string) => orgKey(org, "incidents"),
   list: (org: string, status: string, limit: number, offset: number) =>
     orgKey(org, "incidents", "list", { status, limit, offset }),
+  /** A page under any filter; the whole filter set is in the key. */
+  page: (org: string, filters: object = {}) =>
+    orgKey(org, "incidents", "page", stableFilters({ ...filters })),
+  labels: (org: string, status: string[] = []) =>
+    orgKey(org, "incidents", "labels", [...status].sort().join(",") || "all"),
+  recurring: (org: string, filters: object = {}) =>
+    orgKey(org, "incidents", "recurring", stableFilters({ ...filters })),
+  insights: (org: string, days: number) => orgKey(org, "incidents", "insights", days),
   detail: (org: string, id: string) => orgKey(org, "incidents", "detail", id),
   events: (org: string, id: string) => orgKey(org, "incidents", "events", id),
 };

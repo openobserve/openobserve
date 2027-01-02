@@ -68,6 +68,7 @@ describe("RcaReportIndex", () => {
     const items = wrapper.findAll('[data-test="rca-report-index-item"]');
     await items[2].trigger("click");
     expect(scrolled).toEqual(["Timeline"]);
+    expect(document.activeElement?.textContent).toBe("Timeline");
     expect(items[2].attributes("aria-current")).toBe("true");
     expect(items[0].attributes("aria-current")).toBeUndefined();
     Reflect.deleteProperty(Element.prototype, "scrollIntoView");

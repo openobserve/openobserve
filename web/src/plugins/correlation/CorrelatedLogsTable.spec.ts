@@ -19,7 +19,7 @@ import { createI18n } from "vue-i18n";
 import CorrelatedLogsTable from "./CorrelatedLogsTable.vue";
 import store from "@/test/unit/helpers/store";
 import rootStore from "@/stores";
-import { nextTick } from "vue";
+import { nextTick, ref } from "vue";
 
 const { clipboardMock } = vi.hoisted(() => ({ clipboardMock: vi.fn() }));
 vi.mock("@/utils/clipboard", () => ({ copyToClipboard: clipboardMock }));
@@ -923,6 +923,58 @@ describe("CorrelatedLogsTable.vue", () => {
       expect(statusColorFn(wrapper)({ message: "[WARN] y" })).toBe(
         "var(--color-log-severity-warning-indicator)",
       );
+    });
+  });
+
+  it("keeps its pager in view only for a host that asks for it", async () => {
+    await withResults([{ _timestamp: 1, message: "x" }]);
+    const logs = vi.mocked((await import("@/composables/useCorrelatedLogs")).useCorrelatedLogs);
+    logs.mockReturnValue({ ...(logs as any)(), totalPages: ref(4), currentPage: ref(1) } as any);
+    wrapper = createWrapper();
+    await flushPromises();
+    const pager = () => wrapper.find('[data-test="correlated-logs-pagination"]');
+    expect(pager().classes()).not.toContain("sticky");
+    expect(wrapper.classes()).toContain("overflow-hidden");
+
+    await wrapper.setProps({ stickyPagination: true });
+    expect(pager().classes()).toEqual(expect.arrayContaining(["sticky", "bottom-0"]));
+    expect(wrapper.classes()).not.toContain("overflow-hidden");
+  });
+
+  describe("readable lines (opt-in)", () => {
+    const columnsOf = (w: any) =>
+      w
+        .findComponent({ name: "OTable" })
+        .vm.$attrs.columns.map((column: { id: string }) => column.id);
+    const header = (w: any) => w.findComponent({ name: "CorrelationEventHeader" });
+
+    it("shows time, stream and message, and leaves the header to the host", async () => {
+      await withResults([{ _timestamp: 1, message: "timeout" }]);
+      wrapper = createWrapper({ readable: true, hideHeader: true });
+      await flushPromises();
+      const ids = columnsOf(wrapper);
+      expect(ids[0]).toBe("_timestamp");
+      expect(ids.at(-1)).toBe("log_message");
+      expect(ids).toHaveLength(3);
+      expect(header(wrapper).exists()).toBe(false);
+    });
+
+    it("changes nothing for hosts that don't ask for it", async () => {
+      await withResults([{ _timestamp: 1, message: "timeout" }]);
+      wrapper = createWrapper();
+      await flushPromises();
+      expect(columnsOf(wrapper)).not.toContain("log_message");
+      expect(header(wrapper).exists()).toBe(true);
+    });
+
+    it("reports the time of the line under the pointer", async () => {
+      await withResults([{ _timestamp: 7, message: "timeout" }]);
+      wrapper = createWrapper({ readable: true });
+      await flushPromises();
+      const table = wrapper.findComponent({ name: "OTable" }).vm.$attrs;
+      table.onRowMouseenter({ _timestamp: 7 });
+      table.onRowMouseleave();
+      expect(wrapper.emitted("rowHover")).toEqual([[7], [null]]);
     });
   });
 });

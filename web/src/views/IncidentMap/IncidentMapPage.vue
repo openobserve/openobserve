@@ -20,8 +20,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :subtitle="t('alerts.incidents.map.subtitle')"
     icon="graph-1"
     pad-y
+    tabs-below
     data-test="incident-map-page"
   >
+    <template #header-tabs>
+      <IncidentSectionTabs />
+    </template>
     <template #actions>
       <DateTime
         auto-apply
@@ -61,6 +65,7 @@ import DateTime from "@/components/DateTime.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import IncidentMap from "@/components/alerts/incidentMap/IncidentMap.vue";
+import IncidentSectionTabs from "@/components/alerts/incidentList/IncidentSectionTabs.vue";
 import { recentMapWindow } from "@/utils/incidents/incidentMap";
 import { getConsumableRelativeTime } from "@/utils/date";
 

@@ -13131,7 +13131,6 @@
         "cancelledByChecks": "Abgebrochen von {user} um {time} UTC nach {duration}. {done} von {total} Prüfungen abgeschlossen; die untenstehenden Teilergebnisse sind kein abschließendes Urteil.",
         "cancelledAtChecks": "Abgebrochen um {time} UTC nach {duration}. {done} von {total} Prüfungen abgeschlossen; die untenstehenden Teilergebnisse sind kein abschließendes Urteil.",
         "loadingReport": "Bericht wird geladen …",
-        "readFullReport": "Lesen Sie den vollständigen Bericht auf dem Tab Bericht",
         "reportLoadFailedTitle": "Bericht konnte nicht geladen werden",
         "reportAfterRunText": "Der Agent prüft noch. Seine Schritte erscheinen im Untersuchungs-Thread auf dem Tab Vorfallanalyse, sobald sie erfolgen.",
         "noReportTitle": "Kein Bericht für diesen Lauf",

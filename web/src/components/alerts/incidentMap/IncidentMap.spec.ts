@@ -15,14 +15,19 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { reactive } from "vue";
 import i18n from "@/locales";
 import IncidentMap from "./IncidentMap.vue";
 import type { IncidentOverlay, MapIncident } from "@/utils/incidents/incidentMap";
 
 const push = vi.fn();
+const replace = vi.fn(async (to: { query: Record<string, string | undefined> }) => {
+  route.query = to.query;
+});
 const requests: unknown[] = [];
 const refreshes: unknown[] = [];
-vi.mock("vue-router", () => ({ useRouter: () => ({ push }) }));
+const route = reactive<{ query: Record<string, string | undefined> }>({ query: {} });
+vi.mock("vue-router", () => ({ useRouter: () => ({ push, replace }), useRoute: () => route }));
 
 // The map reads its graph through the service graph; this stub stands in for it.
 vi.mock("@/plugins/traces/ServiceGraph.vue", async () => {
@@ -109,6 +114,8 @@ describe("IncidentMap", () => {
 
   beforeEach(() => {
     push.mockReset();
+    replace.mockClear();
+    route.query = {};
     requests.length = 0;
   });
 
@@ -190,6 +197,10 @@ describe("IncidentMap", () => {
       "Service not in the service graph",
     );
     expect(list.get('[data-test="incident-map-not-on-graph-count"]').text()).toBe("3");
+    expect(list.get('[data-test="incident-map-not-on-graph-age-y"]').text()).toMatch(
+      /^legacy · .+/,
+    );
+    expect(list.get('[data-test="incident-map-not-on-graph-age-x"]').text()).not.toContain("·");
   });
 
   it("stacks the list under the graph below lg, not only on phones", async () => {
@@ -218,6 +229,128 @@ describe("IncidentMap", () => {
     expect(wrapper.get('[data-test="incident-map-not-on-graph"]').classes()).toContain(
       "max-lg:max-h-[40vh]",
     );
+  });
+
+  describe("the list of incidents on the map", () => {
+    const item = (id: string) => wrapper.get(`[data-test="incident-map-on-graph-item-${id}"]`);
+    const showsPanel = (service: string) => {
+      route.query = { panel: "operations", panelSvc: service, panelWhere: "" };
+    };
+
+    it("names what each incident sits on, worst severity first", async () => {
+      const graph = await mountMap();
+      await load(
+        graph,
+        overlay({
+          incidents: [
+            incident("co", "checkout"),
+            { ...incident("db", undefined), anchors: ["host:db-1"], severity: "P1" },
+          ],
+        }),
+      );
+
+      const rows = wrapper.findAll('[data-test^="incident-map-on-graph-item-"]');
+      expect(rows.map((row) => row.text())).toEqual([
+        expect.stringContaining("db-1"),
+        expect.stringContaining("checkout"),
+      ]);
+      expect(wrapper.get('[data-test="incident-map-on-graph-count"]').text()).toBe("2");
+    });
+
+    it("counts every incident of the window above the map", async () => {
+      const graph = await mountMap();
+      await load(
+        graph,
+        overlay({
+          more: 4,
+          not_on_graph: [{ incident: incident("x", undefined), reason: "no_service" }],
+        }),
+      );
+
+      expect(wrapper.get('[data-test="incident-map-summary"]').text()).toBe(
+        "7 incidents in this window",
+      );
+    });
+
+    it("selects the service of the incident that is clicked and marks its row", async () => {
+      const graph = await mountMap();
+      await load(graph, overlay());
+
+      await item("co").trigger("click");
+      await flushPromises();
+      expect(graph.props("focusNode")).toBe("checkout");
+
+      showsPanel("checkout");
+      await flushPromises();
+      expect(item("co").attributes("aria-current")).toBe("true");
+      expect(item("pay").attributes("aria-current")).toBeUndefined();
+    });
+
+    it("closes another service's panel first, so the graph takes the new one", async () => {
+      const graph = await mountMap();
+      await load(graph, overlay());
+      showsPanel("payments");
+
+      await item("co").trigger("click");
+      await flushPromises();
+
+      expect(replace).toHaveBeenCalledWith({ query: {} });
+      expect(graph.props("focusNode")).toBe("checkout");
+    });
+
+    it("opens the panel again for a service that was picked and closed", async () => {
+      const graph = await mountMap();
+      await load(graph, overlay());
+      await item("co").trigger("click");
+      await flushPromises();
+
+      await item("co").trigger("click");
+      await flushPromises();
+
+      expect(push).toHaveBeenCalledWith({
+        query: expect.objectContaining({ panel: "operations", panelSvc: "checkout" }),
+      });
+    });
+
+    it("brings back an incident on a host after another service's panel was opened", async () => {
+      const graph = await mountMap();
+      const hosted = { ...incident("db", undefined), anchors: ["host:db-1"] };
+      await load(graph, overlay({ incidents: [hosted, incident("co", "checkout")] }));
+      await item("db").trigger("click");
+      await flushPromises();
+      expect(graph.props("focusNode")).toBe("host:db-1");
+      expect(item("db").attributes("aria-current")).toBe("true");
+
+      showsPanel("checkout");
+      await flushPromises();
+      expect(item("db").attributes("aria-current")).toBeUndefined();
+
+      await item("db").trigger("click");
+      await flushPromises();
+      expect(route.query).toEqual({});
+      expect(item("db").attributes("aria-current")).toBe("true");
+      expect(push).not.toHaveBeenCalled();
+    });
+
+    it("lets a new link win over an earlier pick", async () => {
+      const graph = await mountMap();
+      await load(graph, overlay());
+      await item("co").trigger("click");
+      await flushPromises();
+
+      await wrapper.setProps({ focusIncidentId: "pay" });
+
+      expect(graph.props("focusNode")).toBe("payments");
+    });
+
+    it("says so when none of the window's incidents is on the map", async () => {
+      const graph = await mountMap();
+      expect(wrapper.find('[data-test="incident-map-on-graph-empty"]').exists()).toBe(false);
+
+      await load(graph, overlay({ incidents: [] }));
+
+      expect(wrapper.find('[data-test="incident-map-on-graph-empty"]').exists()).toBe(true);
+    });
   });
 
   it("says how many placed incidents were left out", async () => {
@@ -393,6 +526,18 @@ describe("IncidentMap", () => {
       expect(wrapper.get('[data-test="incident-map-empty"]').text()).toContain(
         "No service graph data in this window",
       );
+      expect(wrapper.get('[data-test="incident-map-empty"]').text()).toContain("for payments");
+    });
+
+    it("leads from the empty map to where traces are set up", async () => {
+      await mountMap({ subject });
+
+      await wrapper.get('[data-test="incident-map-empty"] button').trigger("click");
+
+      expect(push).toHaveBeenCalledWith({
+        name: "ingestTraces",
+        query: { org_identifier: "default" },
+      });
     });
   });
 

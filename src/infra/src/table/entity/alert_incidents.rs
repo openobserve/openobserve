@@ -64,6 +64,14 @@ pub struct Model {
     pub resolved_by: Option<String>,
     /// When a person first acted on the case; never cleared, so a reopen keeps it.
     pub triaged_at: Option<i64>,
+    /// A `ResolutionCause`, set by a person.
+    pub resolve_cause: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub resolve_note: Option<String>,
+    /// The alert of the first firing.
+    pub opening_alert_id: Option<String>,
+    /// `repeat_key` of the opening alert and its target, fixed once written.
+    pub repeat_key: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -119,6 +127,10 @@ mod tests {
             verdict: None,
             resolved_by: None,
             triaged_at: None,
+            resolve_cause: None,
+            resolve_note: None,
+            opening_alert_id: None,
+            repeat_key: None,
         };
         assert_eq!(m.id, "inc-1");
         assert_eq!(m.status, "open");
@@ -165,6 +177,10 @@ mod tests {
             verdict: None,
             resolved_by: None,
             triaged_at: None,
+            resolve_cause: None,
+            resolve_note: None,
+            opening_alert_id: None,
+            repeat_key: None,
         };
         assert_eq!(m.acknowledged_by.as_deref(), Some("user@example.com"));
         assert_eq!(m.acknowledged_at, Some(1500));

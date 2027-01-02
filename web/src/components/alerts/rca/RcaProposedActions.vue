@@ -16,56 +16,97 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <!-- Proposed actions: inert text; nothing runs from here (README non-goal). -->
 <template>
-  <section data-test="rca-proposed-actions" :aria-labelledby="headingId" class="flex flex-col">
-    <div class="mb-2.5 flex flex-wrap items-baseline gap-2">
-      <h3 :id="headingId" class="text-text-heading m-0 text-base font-bold">
-        {{ t("alerts.incidents.rcaSummary.proposedActions") }}
-      </h3>
+  <RcaSection
+    data-test="rca-proposed-actions"
+    :title="t('alerts.incidents.rcaSummary.proposedActions')"
+    :boxed="boxed"
+    flat
+  >
+    <template #head>
       <span class="text-text-secondary text-xs">
-        {{ actions.length }} · {{ t("alerts.incidents.rcaSummary.proposedActionsNote") }}
+        <template v-if="actions.length > 0">{{ actions.length }} · </template>
+        {{ t("alerts.incidents.rcaSummary.proposedActionsNote") }}
       </span>
-    </div>
+    </template>
 
+    <slot name="before" />
+    <p
+      v-if="actions.length === 0"
+      data-test="rca-proposed-actions-empty"
+      class="text-text-secondary m-0 text-sm"
+    >
+      {{ t("alerts.incidents.v8.overview.nextSteps.none") }}
+    </p>
     <ol
-      class="rounded-default border-border-default bg-surface-base divide-border-default m-0 list-none divide-y border p-0"
+      v-else
+      class="divide-border-default m-0 list-none divide-y p-0"
+      :class="{ 'rounded-default border-border-default bg-surface-base border': !boxed }"
     >
       <RcaFoldRow
         v-for="(action, idx) in actions"
         :key="idx"
         data-test="rca-proposed-action"
         :open="opened.has(idx)"
+        :flush="boxed"
         @update:open="toggle(idx)"
       >
+        <template v-if="boxed" #lead>
+          <span
+            class="bg-surface-tint-accent text-accent grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold tabular-nums"
+            aria-hidden="true"
+            >{{ idx + 1 }}</span
+          >
+        </template>
         {{ action.title }}
         <template v-if="action.kind !== 'other'" #meta>
           <span data-test="rca-proposed-action-kind" class="text-text-secondary shrink-0 text-xs">
             {{ rcaActionKindLabel(action.kind) }}
           </span>
         </template>
+        <template v-if="boxed" #actions>
+          <OButton
+            data-test="rca-proposed-action-copy"
+            variant="ghost"
+            size="icon-sm"
+            icon-left="content-copy"
+            :aria-label="t('alerts.incidents.v8.analysis.copyAction', { action: action.title })"
+            @click="copyAction(action)"
+          />
+        </template>
         <template #body>
           <p
             data-test="rca-proposed-action-detail"
             class="text-text-secondary text-compact m-0 [text-wrap:pretty]"
+            :class="{ 'ps-9': boxed }"
           >
             {{ action.detail || t("alerts.incidents.rcaSummary.noImpact") }}
           </p>
         </template>
       </RcaFoldRow>
     </ol>
-  </section>
+  </RcaSection>
 </template>
 
 <script setup lang="ts">
-import { ref, useId } from "vue";
+import { ref } from "vue";
+import OButton from "@/lib/core/Button/OButton.vue";
 import { useI18nTyped } from "@/types/i18n";
 import type { RcaProposedAction } from "@/services/incidents";
+import { copyToClipboard } from "@/utils/clipboard";
 import { rcaActionKindLabel } from "@/utils/incidents/rcaSummary";
 import RcaFoldRow from "./RcaFoldRow.vue";
+import RcaSection from "./RcaSection.vue";
 
-defineProps<{ actions: RcaProposedAction[] }>();
+withDefaults(
+  defineProps<{
+    actions: RcaProposedAction[];
+    /** The incident page's card: numbered rows with a copy button, and the runbook above them. */
+    boxed?: boolean;
+  }>(),
+  { boxed: false },
+);
 
 const { t } = useI18nTyped();
-const headingId = useId();
 
 const opened = ref(new Set<number>());
 const toggle = (idx: number) => {
@@ -73,4 +114,9 @@ const toggle = (idx: number) => {
   if (!next.delete(idx)) next.add(idx);
   opened.value = next;
 };
+
+const copyAction = ({ title, detail }: RcaProposedAction) =>
+  copyToClipboard(detail ? `${title}\n${detail}` : title, t, {
+    successMessage: t("alerts.incidents.v8.analysis.actionCopied"),
+  });
 </script>

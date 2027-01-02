@@ -51,7 +51,7 @@ export class AlertsPage {
         this.commonActions = new CommonActions(page);
         // NOTE: Reset per construction is sufficient — AlertsPage is instantiated fresh
         // per test via PageManager, so this value resets to 0 for each test automatically.
-        this._lifecycleRowIndex = 0;
+        this._lifecycleHref = null;
 
         this.locators = this._initializeLocators();
 
@@ -253,7 +253,8 @@ export class AlertsPage {
             // OInput inner native input — for fill/click/focus operations per agent rules §4
             incidentSearchInputField: '[data-test="incident-search-input-field"]',
             incidentList: '[data-test="incident-list"]',
-            incidentRow: '[data-test="incident-row"]',
+            incidentRow: '[data-test="incident-list-table"] [data-test^="o2-table-row-"]',
+            incidentTitleLink: '[data-test="incident-list-title-link"]',
             incidentAckButton: '[data-test="incident-ack-btn"]',
             incidentResolveButton: '[data-test="incident-resolve-btn"]',
             incidentReopenButton: '[data-test="incident-reopen-btn"]',
@@ -263,24 +264,25 @@ export class AlertsPage {
             // Incident detail page locators
             incidentDetailPage: '[data-test="incident-detail-page"]',
             incidentDetailBackButton: '[data-test="incident-detail-back-btn"]',
-            incidentRefreshButton: '[data-test="incident-refresh-btn"]',
-            incidentsListTitle: '[data-test="incidents-list-title"]',
+            incidentRefreshButton: '[data-test="incident-list-refresh-btn"]',
+            incidentsListTitle: 'h1:has-text("Incidents")',
+            incidentStatusFilterAll: '[data-test="incident-status-filter-all"]',
 
             // Alert triggers table locators (inside incident detail)
             alertTriggersTable: '[data-test="alert-triggers-table"]',
             triggersQTable: '[data-test="triggers-qtable"]',
             noTriggersMessage: '[data-test="no-triggers-message"]',
-            alertNameCell: '[data-test="alert-name-cell"]',
+            alertNameCell: '[data-test="alert-name-text"]',
             alertNameText: '[data-test="alert-name-text"]',
             firedAtTimestamp: '[data-test="fired-at-timestamp"]',
-            correlationReasonBadge: '[data-test="correlation-reason-badge"]',
+            alertTriggerRow: '[data-test="triggers-qtable"] [data-test^="o2-table-row-"]',
+            correlationReasonBadge: '[data-test="incident-firing-joined"]',
 
             // Incident detail — Overview tab locators
-            relatedAlertsContainer: '.o2-incident-card-bg',
-            relatedAlertItem: '[class*="py-2"]',
-            relatedAlertName: '.tw\\:truncate',
-            relatedAlertCountText: '[style*="width: 120px"]',
-            severityBadge: '[data-test*="badge"], [data-test*="chip"], .severity-badge',
+            relatedAlertsContainer: '[data-test="incident-overview-alerts"]',
+            relatedAlertItem: '[data-test="incident-firing-timeline-lane"]:has([data-test="incident-overview-lane-name"])',
+            relatedAlertName: '[data-test="incident-overview-lane-name"]',
+            severityBadge: '[data-test="incident-detail-severity-chip"]',
 
             // Incident detail — tab selectors (data-test on OTab in IncidentDetailDrawer.vue)
             logsTab: '[data-test="incident-logs-tab"]',
@@ -2275,7 +2277,7 @@ export class AlertsPage {
      */
     async clearIncidentSearchInput() {
         testLogger.info('Clearing incident search input');
-        const searchInput = this.page.locator(this.locators.incidentSearchInput);
+        const searchInput = this.page.locator(this.locators.incidentSearchInputField);
         await searchInput.clear();
         await this.page.waitForTimeout(1500);
         testLogger.info('Cleared incident search input');
@@ -2287,7 +2289,7 @@ export class AlertsPage {
      */
     async fillIncidentSearch(query) {
         testLogger.info('Filling incident search', { query });
-        const searchInput = this.page.locator(this.locators.incidentSearchInput);
+        const searchInput = this.page.locator(this.locators.incidentSearchInputField);
         await searchInput.fill(query);
         await this.page.waitForTimeout(1500);
         testLogger.info('Filled incident search');
@@ -2343,26 +2345,21 @@ export class AlertsPage {
 
     /**
      * Click acknowledge button on first open incident.
-     * Stores the row index so subsequent lifecycle checks target the same row.
+     * Stores the incident's link so subsequent lifecycle checks follow it when the list reorders.
      */
     async clickAcknowledgeOnFirstOpenIncident() {
         testLogger.info('Clicking acknowledge button on first open incident');
+        // The default Active filter would drop the row once it is resolved.
+        await this.page.locator(this.locators.incidentStatusFilterAll).click();
         // Find first row that has the ack button (status === 'open')
         const rowsWithAck = this.page.locator(`${this.locators.incidentRow}:has(${this.locators.incidentAckButton})`);
         await rowsWithAck.first().waitFor({ state: 'visible', timeout: 10000 });
 
-        // Determine the index of this row among all incident rows
-        const allRows = this.page.locator(this.locators.incidentRow);
-        const allCount = await allRows.count();
-        let targetIndex = 0;
-        for (let i = 0; i < allCount; i++) {
-            const hasAck = await allRows.nth(i).locator(this.locators.incidentAckButton).count();
-            if (hasAck > 0) { targetIndex = i; break; }
-        }
-        this._lifecycleRowIndex = targetIndex;
-        testLogger.info(`Target lifecycle row index: ${targetIndex}`);
+        this._lifecycleHref = await rowsWithAck.first().locator(this.locators.incidentTitleLink).getAttribute('href');
+        expect(this._lifecycleHref).toBeTruthy();
+        testLogger.info(`Target lifecycle incident: ${this._lifecycleHref}`);
 
-        await allRows.nth(targetIndex).locator(this.locators.incidentAckButton).click();
+        await this._getLifecycleRow().locator(this.locators.incidentAckButton).click();
         await this.page.locator(this.locators.confirmDialogProviderPrimary).click();
         await this.page.waitForTimeout(1000);
         testLogger.info('Clicked acknowledge button');
@@ -2372,12 +2369,11 @@ export class AlertsPage {
      * Get the lifecycle target row (same row tracked through state transitions)
      */
     _getLifecycleRow() {
-        const idx = this._lifecycleRowIndex ?? 0;
-        return this.page.locator(this.locators.incidentRow).nth(idx);
+        return this.page.locator(`${this.locators.incidentRow}:has(${this.locators.incidentTitleLink}[href="${this._lifecycleHref}"])`);
     }
 
     /**
-     * Click resolve button on the lifecycle target row
+     * Click resolve button on the lifecycle target row; it opens the form that asks for a cause
      */
     async clickResolveOnFirstIncident() {
         testLogger.info('Clicking resolve button on first incident');
@@ -2385,7 +2381,6 @@ export class AlertsPage {
         const resolveButton = row.locator(this.locators.incidentResolveButton);
         await resolveButton.waitFor({ state: 'visible', timeout: 10000 });
         await resolveButton.click();
-        await this.page.locator(this.locators.confirmDialogProviderPrimary).click();
         await this.page.waitForTimeout(1000);
         testLogger.info('Clicked resolve button');
     }
@@ -2655,28 +2650,28 @@ export class AlertsPage {
     }
 
     /**
-     * Verify correlation reason badges are visible
+     * Verify the selected firing says how it joined the incident
      * @returns {Promise<number>} count of badges found
      */
     async expectCorrelationReasonBadgesVisible() {
         const badges = this.page.locator(this.locators.correlationReasonBadge);
+        await expect(badges.first()).toBeVisible({ timeout: 10000 });
         const count = await badges.count();
-        expect(count).toBeGreaterThan(0);
-        await expect(badges.first()).toBeVisible({ timeout: 5000 });
         testLogger.info('Correlation reason badges visible', { count });
         return count;
     }
 
     /**
-     * Get all correlation reason badge texts
+     * Open each firing and get how it joined the incident
      * @returns {Promise<string[]>}
      */
     async getCorrelationReasonBadgeTexts() {
-        const badges = this.page.locator(this.locators.correlationReasonBadge);
-        const count = await badges.count();
+        const rows = this.page.locator(this.locators.alertTriggerRow);
+        const count = await rows.count();
         const texts = [];
         for (let i = 0; i < count; i++) {
-            const text = await badges.nth(i).textContent() || '';
+            await rows.nth(i).click();
+            const text = await this.page.locator(this.locators.correlationReasonBadge).textContent() || '';
             texts.push(text.trim());
         }
         testLogger.info('Correlation badge texts', { texts });
@@ -2685,12 +2680,9 @@ export class AlertsPage {
 
     // ==================== INCIDENT DETAIL — OVERVIEW TAB ====================
 
-    /**
-     * Get the Related Alerts container on the Overview tab.
-     * Uses :has-text to distinguish from other .o2-incident-card-bg panels.
-     */
+    /** Get the panel on the Overview tab that lists the incident's alerts. */
     _getRelatedAlertsContainer() {
-        return this.page.locator(`${this.locators.relatedAlertsContainer}:has-text("Related Alerts")`).first();
+        return this.page.locator(this.locators.relatedAlertsContainer);
     }
 
     /**
@@ -2702,14 +2694,13 @@ export class AlertsPage {
         const container = this._getRelatedAlertsContainer();
         await container.waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
 
-        // Each alert item is in a row with border-b class
         const items = container.locator(this.locators.relatedAlertItem);
         const count = await items.count();
         const alerts = [];
         for (let i = 0; i < count; i++) {
             const name = await items.nth(i).locator(this.locators.relatedAlertName).textContent().catch(() => '') || '';
-            const countText = await items.nth(i).locator(this.locators.relatedAlertCountText).textContent().catch(() => '') || '';
-            alerts.push({ name: name.trim(), countText: countText.trim() });
+            const laneText = await items.nth(i).textContent().catch(() => '') || '';
+            alerts.push({ name: name.trim(), countText: laneText.replace(name, '').trim() });
         }
         testLogger.info('Related alerts', { count, alerts });
         return alerts;
@@ -2732,18 +2723,12 @@ export class AlertsPage {
 
     /**
      * Get severity badge text from incident detail header.
-     * Header has 3 badges: Status (icon=info), Severity (icon=warning), Alert Count (icon=notifications_active).
-     * OIcon renders its name as <i> text content, NOT as an HTML attribute.
-     * We match the badge that contains a P1/P2/P3/P4 span.
      * @returns {Promise<string>} e.g. "P1", "P2", "P3", "P4"
      */
     async getSeverityBadgeText() {
-        // Match the badge that contains P1, P2, P3, or P4 text
-        const badge = this.page.locator(this.locators.severityBadge).filter({ hasText: /^.*P[1-4].*$/ });
-        await badge.first().waitFor({ state: 'visible', timeout: 10000 });
-        // Get just the span with the severity value (first span inside the inner div)
-        const severitySpan = badge.first().locator('div span').first();
-        const severity = await severitySpan.textContent() || '';
+        const badge = this.page.locator(this.locators.severityBadge);
+        await badge.waitFor({ state: 'visible', timeout: 10000 });
+        const severity = await badge.textContent() || '';
         testLogger.info('Severity badge text', { severity: severity.trim() });
         return severity.trim();
     }
@@ -2775,7 +2760,8 @@ export class AlertsPage {
         overview:         'incident-overview-tab',
         activity:         'incident-activity-tab',
         incidentAnalysis: 'incident-analysis-tab',
-        report:           'incident-report-tab',
+        // The report is a view of the analysis tab; clickIncidentDetailTab picks it.
+        report:           'incident-analysis-tab',
         alertTriggers:    'incident-alert-triggers-tab',
         logs:             'incident-logs-tab',
         metrics:          'incident-metrics-tab',
@@ -2795,6 +2781,10 @@ export class AlertsPage {
         const tab = this.page.locator(`[data-test="${dataTest}"]`);
         await tab.first().waitFor({ state: 'visible', timeout: 10000 });
         await tab.first().click();
+        if (tabName === 'report') {
+            // Offered only once the incident has an analysis.
+            await this.page.locator('[data-test="incident-analysis-view-report"]').click({ timeout: 10000 });
+        }
         await this.page.waitForTimeout(1500);
         testLogger.info(`Clicked tab: ${tabName}`);
     }

@@ -33,7 +33,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <template #header-right>
       <div class="flex items-center gap-2">
-        <span class="text-text-secondary text-xs">{{ t("serviceVersions.panel.health") }}</span>
+        <span v-if="!compactHeader" class="text-text-secondary text-xs">{{
+          t("serviceVersions.panel.health")
+        }}</span>
         <span v-if="healthWithheld" class="text-text-muted" data-test="service-health-none"
           >{{ raw("—") }}<OTooltip :content="t('serviceVersions.catalog.healthNoTraffic')"
         /></span>
@@ -44,10 +46,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="service-health-badge"
           >{{ serviceHealth.text }}</OTag
         >
-        <AiEntryButton v-bind="serviceDoor" :appearance="mdUp ? 'button' : 'toolbar-icon'" />
+        <AiEntryButton
+          v-bind="serviceDoor"
+          :appearance="compactHeader ? 'toolbar-icon' : 'button'"
+        />
         <ODropdown side="bottom" align="start">
           <template #trigger>
             <OButton
+              v-if="shortRelated"
+              variant="outline"
+              size="icon-sm"
+              icon-left="open-in-new"
+              :aria-label="t('traces.serviceGraphNodeSidePanel.viewRelated')"
+              data-test="service-graph-node-panel-view-related-btn"
+            />
+            <OButton
+              v-else
               variant="outline"
               size="sm"
               data-test="service-graph-node-panel-view-related-btn"
@@ -1532,6 +1546,14 @@ export default defineComponent({
       () => store.state.selectedOrganization?.identifier ?? "",
     );
     const { mdUp } = useBreakpoint();
+    // The full header is wider than a narrow panel and would push the close button out of view.
+    const compactHeader = computed(
+      () =>
+        !mdUp.value ||
+        (containerWidth.value > 0 && (containerWidth.value * panelWidthPct.value) / 100 < 600),
+    );
+    // On a phone the incident map's panel gives this room to the service's name.
+    const shortRelated = computed(() => !mdUp.value && !props.tracesNavigable);
     const serviceDoor = computed(() => {
       const node = props.selectedNode ?? {};
       const id = node.id;
@@ -1633,7 +1655,8 @@ export default defineComponent({
         : names;
     };
     const withStaticHint = (tooltip: I18nText): I18nText =>
-      dependencyChipsStatic.value
+      // The incident map has no stream to pick, and lists every call under the chips.
+      dependencyChipsStatic.value && props.tracesNavigable
         ? t("traces.serviceGraphNodeSidePanel.pickStream", { text: tooltip })
         : tooltip;
     const directionChip = (id: "callers" | "callees", deps: Dependency[]) => {
@@ -3735,7 +3758,8 @@ export default defineComponent({
     return {
       panelScopePending,
       serviceDoor,
-      mdUp,
+      compactHeader,
+      shortRelated,
       dependencies,
       dependencyDoor,
       callers,

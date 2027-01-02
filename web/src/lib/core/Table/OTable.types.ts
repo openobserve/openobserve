@@ -607,6 +607,8 @@ export interface OTableProps<TData = any> {
   toolbarBordered?: boolean;
   /** Draws the hairline above the built-in pager (default true); set false when the table sits flush in a dialog. */
   paginationBordered?: boolean;
+  /** Keeps the built-in pager in view while the page scrolls the table; ancestors up to the scroller must clip with `overflow-clip`, not `hidden`. */
+  stickyPagination?: boolean;
   striped?: boolean;
   stickyHeader?: boolean;
   showHeader?: boolean;

@@ -42,9 +42,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :class="BAR_CLASS[barState(idx + 1)]"
           :data-state="barState(idx + 1)"
         />
-        <span class="text-2xs truncate" :class="labelClass(idx + 1)">
+        <OTruncatedText :lines="2" class="text-2xs" :class="labelClass(idx + 1)">
           {{ t(stage.labelKey) }}
-        </span>
+        </OTruncatedText>
       </li>
     </ol>
   </div>
@@ -52,6 +52,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed } from "vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { useI18nTyped } from "@/types/i18n";
 import { RCA_STEPPER_STAGES, type StepperStage } from "@/utils/incidents/rcaThread";
 

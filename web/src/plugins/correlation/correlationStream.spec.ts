@@ -118,4 +118,18 @@ describe("streamTraceRows", () => {
     await expect(rows).rejects.toThrow("Aborted");
     expect(cancel).toHaveBeenCalledWith(expect.objectContaining({ org_id: "default" }));
   });
+
+  it("keeps the status of a search the server refused", async () => {
+    stream.mockImplementation(async (payload: unknown, handlers: Handlers) =>
+      handlers.error(payload, { status: 403, message: "Forbidden" }),
+    );
+    await expect(streamTraceRows(request)).rejects.toMatchObject({
+      message: "Stream search failed",
+      status: 403,
+    });
+    stream.mockImplementation(async (payload: unknown, handlers: Handlers) =>
+      handlers.error(payload, null),
+    );
+    await expect(streamTraceRows(request)).rejects.toThrow("Stream search failed");
+  });
 });

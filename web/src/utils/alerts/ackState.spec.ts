@@ -231,6 +231,16 @@ describe("ackState", () => {
       ).toEqual({ variant: "info", message: "Checkout down was not acknowledged" });
     });
 
+    it.each([
+      ["resolved", "Resolved incident Checkout down"],
+      ["open", "Reopened incident Checkout down"],
+    ] as const)("names the incident that is now %s", (status, message) => {
+      expect(incidentStatusToast(status, undefined, "Checkout down", "me@acme.io", t)).toEqual({
+        variant: "success",
+        message,
+      });
+    });
+
     it("says who was faster when it changed nothing", () => {
       expect(
         incidentAckToast(

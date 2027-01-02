@@ -24,24 +24,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :model-value="cause"
     :options="causeOptions"
     :label="t('oncall.resolveCause')"
+    required
     clearable
     :placeholder="t('oncall.resolveCausePlaceholder')"
     :data-test="`${dataTestPrefix}-cause`"
     @update:model-value="(v) => emit('update:cause', (v as ResolutionCause) || '')"
   >
     <template #tooltip>
-      <OTooltip :content="t('oncall.resolveCauseHint')" />
+      <OTooltip :content="hint ?? t('oncall.resolveCauseHint')" />
     </template>
   </OSelect>
 
-  <OTextarea
-    :model-value="note"
-    :label="t('oncall.resolveCauseNote')"
-    :placeholder="t('oncall.resolveCauseNotePlaceholder')"
-    :rows="2"
-    :data-test="`${dataTestPrefix}-cause-note`"
-    @update:model-value="(v) => emit('update:note', String(v ?? ''))"
-  />
+  <!-- A dialog focuses its first text field, which would skip the required cause. -->
+  <div data-no-autofocus>
+    <OTextarea
+      :model-value="note"
+      :label="t('oncall.resolveCauseNote')"
+      :placeholder="t('oncall.resolveCauseNotePlaceholder')"
+      :rows="2"
+      :data-test="`${dataTestPrefix}-cause-note`"
+      @update:model-value="(v) => emit('update:note', String(v ?? ''))"
+    />
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -50,7 +54,7 @@ import { computed } from "vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTextarea from "@/lib/forms/Input/OTextarea.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import { useI18nTyped } from "@/types/i18n";
+import { useI18nTyped, type I18nText } from "@/types/i18n";
 import { RESOLUTION_CAUSES } from "@/ts/interfaces/oncall";
 import type { ResolutionCause } from "@/ts/interfaces/oncall";
 
@@ -59,6 +63,8 @@ defineProps<{
   note: string;
   /** Prefixes every data-test in this form, e.g. "oncall-resolve" or "oncall-bulk-resolve". */
   dataTestPrefix: string;
+  /** What saving a cause does; defaults to what it does on a page. */
+  hint?: I18nText;
 }>();
 
 const emit = defineEmits<{

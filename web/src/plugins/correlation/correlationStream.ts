@@ -46,6 +46,18 @@ interface StreamEvent {
 
 export class IncompleteStreamError extends Error {}
 
+/** A search the server refused or failed; `status` is its HTTP answer when it gave one. */
+export class StreamSearchError extends Error {
+  readonly status?: number;
+
+  constructor(cause: unknown) {
+    super("Stream search failed");
+    this.name = "StreamSearchError";
+    const status = (cause as { status?: unknown } | null | undefined)?.status;
+    if (typeof status === "number") this.status = status;
+  }
+}
+
 /** Reads every row of a trace SQL over `_search_stream`; rejects on an error, an abort or (unless kept) a partial answer. */
 export function streamTraceRows<T>(request: StreamRowsRequest): Promise<T[]> {
   const { fetchQueryDataWithHttpStream, cancelStreamQueryBasedOnRequestId } = useHttpStreaming();
@@ -100,7 +112,7 @@ export function streamTraceRows<T>(request: StreamRowsRequest): Promise<T[]> {
         },
         error: (_request: unknown, error: unknown) => {
           done();
-          reject(error instanceof Error ? error : new Error("Stream search failed"));
+          reject(error instanceof Error ? error : new StreamSearchError(error));
         },
         complete: (_request: unknown, end?: StreamEnd) => {
           done();

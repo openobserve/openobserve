@@ -17,8 +17,10 @@ import http, { attemptTokenRefresh, endSession } from "./http";
 import store from "@/stores";
 import analytics from "./product_analytics";
 import type { AckAlertResponse, UnackAlertResponse } from "@/ts/interfaces/alert";
+import type { ResolutionCause } from "@/ts/interfaces/oncall";
 import type { TranslateFn } from "@/types/i18n";
 import type { CaseEntityKind } from "@/utils/security/cases";
+import type { PanelQueryCondition, PanelTrigger } from "@/utils/incidents/incidentAlertPanel";
 import type { RelatedIncident } from "@/utils/incidents/incidentMap";
 import serviceStreamsApi, {
   type CorrelationRequest,
@@ -37,6 +39,31 @@ import {
 } from "@/utils/identityConfig";
 import { correlationDisplayProps, type ServiceDisplayFields } from "@/types/serviceRef";
 
+/** A cause someone recorded when resolving an incident. Time is µs. */
+export interface IncidentRecordedCause {
+  incident_id: string;
+  cause: ResolutionCause;
+  note: string | null;
+  by: string | null;
+  at: number;
+}
+
+/** How often the same alert opened an incident on the same target since `since`. */
+export interface IncidentRepeat {
+  /** This incident included. */
+  count: number;
+  /** This incident's place among them, oldest first, from 1. */
+  position: number;
+  since: number;
+  last_cause: IncidentRecordedCause | null;
+}
+
+/** What a person records when resolving. */
+export interface IncidentResolution {
+  cause: ResolutionCause;
+  note?: string;
+}
+
 // Types matching backend API responses
 export interface Incident {
   id: string;
@@ -51,8 +78,15 @@ export interface Incident {
   first_alert_at: number;
   last_alert_at: number;
   resolved_at?: number;
+  /** Who closed it, the system user when it closed on its own; null or absent when not recorded. */
+  resolved_by?: string | null;
+  resolve_cause?: ResolutionCause | null;
+  resolve_note?: string | null;
+  /** Null for a security case and an incident that opened before the window. */
+  repeat?: IncidentRepeat | null;
   alert_count: number;
   title?: string;
+  /** The owner's email; empty or absent when nobody owns it. */
   assigned_to?: string;
   acknowledged_by?: string;
   acknowledged_at?: number;
@@ -114,6 +148,8 @@ export interface RcaPreviousResult {
   confidence: RcaBand | null;
   /** Microseconds since epoch. */
   ended_at: number;
+  /** Its one-line answer; absent for a run that ended before it was kept. */
+  headline?: string | null;
 }
 
 /** The `rca_summary` fields stored on the incident row. */
@@ -133,6 +169,8 @@ export interface RcaSummaryFields {
   /** Display name of the user who cancelled the run. */
   cancelled_by?: string | null;
   previous: RcaPreviousResult | null;
+  /** The completed run's one-line answer. */
+  headline?: string | null;
   /** Class of a failed run's error; absent on an older server. */
   failure?: RunFailure;
   /** When the run ended, µs; absent on an older server or a live run. */
@@ -179,6 +217,8 @@ export interface RcaRunItem {
   report_format: RcaReportFormat;
   /** The run stored a record: a cancelled or failed run with a partial ledger can be opened. */
   has_record: boolean;
+  /** Its number on the incident, from 1; absent for alert runs and older reports. */
+  run_number?: number | null;
 }
 
 export interface RcaRunError {
@@ -228,6 +268,8 @@ export interface RcaRun {
   /** Continuation turns the run used. */
   continuations?: number;
   report_format: RcaReportFormat;
+  /** Its number on the incident, from 1; absent for alert runs and older reports. */
+  run_number?: number | null;
 }
 
 /** `rca_runs.context_used`: the leads the run started with, not evidence. */
@@ -718,11 +760,18 @@ export interface IncidentAlert {
   alert_name: string;
   alert_kind?: "internal" | "external" | "autoobserve";
   alert_fired_at: number;
-  correlation_reason: "service_discovery" | "primary_match" | "secondary_match" | "alert_id";
+  correlation_reason:
+    "service_discovery" | "primary_match" | "secondary_match" | "alert_id" | "entity";
   created_at: number;
   source_url?: string | null;
   labels?: Record<string, string> | null;
+  /** What another tool wrote about its alert, such as a description. */
+  annotations?: Record<string, string> | null;
   detected_source?: string | null;
+  /** The key `mute` takes for this firing's group; absent when the alert keeps no such group. */
+  group_key?: string | null;
+  /** The value that fired it; absent when it was not recorded. */
+  actual_value?: number | null;
 }
 
 /** One deduplicated alert definition on an incident; firings live in `IncidentWithAlerts.triggers`. */
@@ -731,10 +780,26 @@ export interface IncidentAlertDefinition {
   name: string;
   stream_name?: string;
   enabled?: boolean;
+  folder_id?: string;
+  stream_type?: string;
+  alert_type?: string;
+  trigger_condition?: IncidentAlertTrigger | null;
+  query_condition?: IncidentAlertQuery | null;
+  runbook_url?: string | null;
   [key: string]: unknown;
 }
 
-export interface CompositeAlertSummary {
+/** When an alert runs and fires. `period` is minutes, `frequency` seconds, `silence` minutes. */
+export interface IncidentAlertTrigger extends PanelTrigger {
+  timezone?: string;
+}
+
+/** An alert's query; `conditions` is any of the three stored condition formats. */
+export interface IncidentAlertQuery extends PanelQueryCondition {
+  conditions?: unknown;
+}
+
+export interface CompositeAlertSummary extends IncidentAlertDefinition {
   id: string;
   name: string;
   alert_type: "composite";
@@ -815,6 +880,42 @@ export interface UpdateSeverityResponse extends Incident {
 export interface ListIncidentsResponse {
   incidents: Incident[];
   total: number;
+  /** Matches per severity under every filter but severity; absent from an older server. */
+  severity_counts?: Partial<Record<Incident["severity"], number>>;
+  /** The label filter read a capped number of alerts, so matches may be missing. */
+  labels_cut?: boolean;
+}
+
+export type IncidentAiFilter = "root_cause" | "inconclusive" | "failed" | "running" | "not_run";
+export type IncidentSortField = "last_alert" | "severity" | "opened" | "resolved" | "firings";
+
+/** Everything the incident list can be narrowed by. */
+export interface IncidentListFilters {
+  status?: Incident["status"][];
+  severity?: Incident["severity"][];
+  ai?: IncidentAiFilter[];
+  /** `me`, `none` or an email. */
+  owner?: string;
+  labels?: Record<string, string[]>;
+  q?: string;
+  /** The id of the alert that opened the incident. */
+  openingAlert?: string;
+  /** Only incidents resolved at or after it, µs. */
+  resolvedSince?: number;
+  siem?: boolean;
+}
+
+export interface IncidentListQuery extends IncidentListFilters {
+  sort?: IncidentSortField;
+  order?: "asc" | "desc";
+  limit?: number;
+  offset?: number;
+}
+
+export interface IncidentStatusUpdateInput {
+  message: string;
+  /** When the next update is promised, µs. */
+  next_update_at?: number;
 }
 
 export interface IncidentStats {
@@ -902,7 +1003,37 @@ async function readBack(
   }
 }
 
+/** The query parameters of a filter set; an empty filter is left out. */
+export const incidentFilterParams = (
+  filters: IncidentListFilters,
+): Record<string, string | number | boolean> => {
+  const labels = Object.entries(filters.labels ?? {}).filter(([, values]) => values.length > 0);
+  return {
+    ...(filters.status?.length && { status: filters.status.join(",") }),
+    ...(filters.severity?.length && { severity: filters.severity.join(",") }),
+    ...(filters.ai?.length && { ai: filters.ai.join(",") }),
+    ...(filters.owner && { owner: filters.owner }),
+    ...(labels.length > 0 && { labels: JSON.stringify(Object.fromEntries(labels)) }),
+    ...(filters.q?.trim() && { q: filters.q.trim() }),
+    ...(filters.openingAlert && { opening_alert: filters.openingAlert }),
+    ...(filters.resolvedSince !== undefined && { resolved_since: filters.resolvedSince }),
+    ...(filters.siem && { siem: true }),
+  };
+};
+
 const incidents = {
+  /** One page of incidents under every filter the server knows. */
+  listPage: (org_identifier: string, query: IncidentListQuery = {}) =>
+    http().get<ListIncidentsResponse>(`/api/v2/${org_identifier}/alerts/incidents`, {
+      params: {
+        ...incidentFilterParams(query),
+        ...(query.sort && { sort: query.sort }),
+        ...(query.order && { order: query.order }),
+        limit: query.limit ?? 50,
+        offset: query.offset ?? 0,
+      },
+    }),
+
   /**
    * List incidents with optional filtering and pagination
    */
@@ -978,6 +1109,29 @@ const incidents = {
         return res;
       });
   },
+
+  /** Resolves the incident and records why. */
+  resolve: (org_identifier: string, incident_id: string, resolution: IncidentResolution) =>
+    http()
+      .patch<Incident>(`/api/v2/${org_identifier}/alerts/incidents/${incident_id}/update`, {
+        status: "resolved",
+        resolution,
+      })
+      .then((res) => {
+        analytics.track("incident_status_updated", { status: "resolved", cause: resolution.cause });
+        return res;
+      }),
+
+  /** Makes `email` the owner; an empty email leaves the incident without one. */
+  assignOwner: (org_identifier: string, incident_id: string, email: string) =>
+    http()
+      .patch<Incident>(`/api/v2/${org_identifier}/alerts/incidents/${incident_id}/update`, {
+        assigned_to: email,
+      })
+      .then((res) => {
+        analytics.track("incident_owner_changed", { removed: email === "" });
+        return res;
+      }),
 
   /**
    * Update incident details (title, severity, etc.)
@@ -1244,6 +1398,24 @@ const incidents = {
         return res;
       });
   },
+
+  /** Posts a status update to the incident's timeline. */
+  postStatusUpdate: (
+    org_identifier: string,
+    incident_id: string,
+    update: IncidentStatusUpdateInput,
+  ) =>
+    http()
+      .post(
+        `/api/v2/${org_identifier}/alerts/incidents/${incident_id}/events/status_update`,
+        update,
+      )
+      .then((res) => {
+        analytics.track("incident_status_update_posted", {
+          next_update_promised: update.next_update_at !== undefined,
+        });
+        return res;
+      }),
 
   /**
    * Clear identity config cache for a specific organization

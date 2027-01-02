@@ -28,6 +28,7 @@ import {
   deleteOwnershipRuleMutation,
   deleteTeamMutation,
   deleteTelephonyMutation,
+  deliveryAnalyticsQuery,
   oncallTeamsQuery,
   pagedResponsesQuery,
   responsesQuery,
@@ -54,6 +55,7 @@ vi.mock("./oncall", () => ({
     listTeams: vi.fn().mockResolvedValue({ data: [{ id: "t1", name: "Payments" }] }),
     getRoutingConfig: vi.fn().mockResolvedValue({ data: { default_team_id: "t1" } }),
     listResponses: vi.fn().mockResolvedValue({ data: [{ id: "r1" }] }),
+    analyticsDeliveries: vi.fn().mockResolvedValue({ data: { pages: 3 } }),
     setTeamChannel: vi.fn().mockResolvedValue({ data: {} }),
     testTeamSlackChannel: vi.fn().mockResolvedValue({ data: {} }),
   },
@@ -291,5 +293,20 @@ describe("an org's first or last team", () => {
     for (const mutation of [createTeamMutation(ORG), deleteTeamMutation(ORG)]) {
       expect(mutation.meta?.invalidates).toContainEqual(configKeys.full(ORG));
     }
+  });
+});
+
+describe("deliveryAnalyticsQuery", () => {
+  const MINUTE_US = 60_000_000;
+  const to = 1_700_000_000 * 1_000_000;
+
+  it("shares one answer within a minute and sends the exact window", async () => {
+    queryClient.clear();
+    const start = Math.floor(to / MINUTE_US) * MINUTE_US;
+    await queryClient.fetchQuery(deliveryAnalyticsQuery(ORG, start - 9 * MINUTE_US, start + 5));
+    await queryClient.fetchQuery(deliveryAnalyticsQuery(ORG, start - 9 * MINUTE_US, start + 9));
+    expect(vi.mocked(oncallService.analyticsDeliveries).mock.calls).toEqual([
+      [{ org_identifier: ORG, from: start - 9 * MINUTE_US, to: start + 5 }],
+    ]);
   });
 });

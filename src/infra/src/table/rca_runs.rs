@@ -17,14 +17,17 @@
 
 use std::str::FromStr;
 
-use config::meta::alerts::{
-    incidents::{IncidentEvent, SYSTEM_USER_EMAIL},
-    rca_runs::{
-        RcaRun, RcaRunItem, RcaSummary, ReportFormat, RunError, RunFailure, RunMode, RunState,
-        RunStats, RunSubjectType, RunSummaryFields, RunTrigger, is_live_blocking, is_stale,
-        is_v1_run_id, next_previous,
+use config::meta::{
+    alerts::{
+        incidents::{IncidentEvent, SYSTEM_USER_EMAIL},
+        rca_runs::{
+            RcaRun, RcaRunItem, RcaSummary, ReportFormat, RunError, RunFailure, RunMode, RunState,
+            RunStats, RunSubjectType, RunSummaryFields, RunTrigger, is_live_blocking, is_stale,
+            is_v1_run_id, next_previous,
+        },
+        rca_steering::SteerRecord,
     },
-    rca_steering::SteerRecord,
+    oncall::rca_run::{RcaRunRecord, headline_of},
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbErr,
@@ -379,6 +382,11 @@ pub async fn start_run_with<C: TransactionTrait>(
         }
     }
 
+    // Only an incident's row lock keeps two starts from taking one number.
+    let run_number = match new.subject_type {
+        RunSubjectType::Incident => Some(next_run_number(&txn, &new).await?),
+        RunSubjectType::Alert => None,
+    };
     rca_runs::ActiveModel {
         run_id: Set(new.run_id.clone()),
         org_id: Set(new.org_id.clone()),
@@ -410,6 +418,7 @@ pub async fn start_run_with<C: TransactionTrait>(
         pending_question_id: Set(None),
         questions_asked: Set(0),
         deadline_closed_at: Set(None),
+        run_number: Set(run_number),
     }
     .insert(&txn)
     .await?;
@@ -439,6 +448,20 @@ pub async fn start_run_with<C: TransactionTrait>(
         replaced_stale,
         replaced_run_id,
     })
+}
+
+/// One past the highest number kept; pruning always keeps the newest run.
+async fn next_run_number(txn: &DatabaseTransaction, new: &NewRun) -> Result<i32, DbErr> {
+    let highest: Option<Option<i32>> = rca_runs::Entity::find()
+        .select_only()
+        .column_as(rca_runs::Column::RunNumber.max(), "highest")
+        .filter(rca_runs::Column::OrgId.eq(new.org_id.as_str()))
+        .filter(rca_runs::Column::SubjectType.eq(new.subject_type.as_str()))
+        .filter(rca_runs::Column::SubjectId.eq(new.subject_id.as_str()))
+        .into_tuple()
+        .one(txn)
+        .await?;
+    Ok(highest.flatten().unwrap_or_default().saturating_add(1))
 }
 
 /// Ends a `running` run as `failed`/`stale`.
@@ -615,6 +638,9 @@ fn merge_summary(mut summary: RunSummaryFields, upd: &RunUpdate) -> RunSummaryFi
     if upd.state.is_some_and(|state| state.is_terminal()) {
         summary.ended_at = Some(upd.now_us);
     }
+    if upd.state == Some(RunState::Completed) {
+        summary.headline = upd.result.as_ref().and_then(result_headline);
+    }
     // The run's stage columns and the summary carry the same stage.
     let (stage, stage_index) = run_stage(upd);
     if stage.is_some() {
@@ -650,6 +676,16 @@ fn merge_summary(mut summary: RunSummaryFields, upd: &RunUpdate) -> RunSummaryFi
         add_steered_by(&mut summary, user);
     }
     summary
+}
+
+fn result_headline(result: &serde_json::Value) -> Option<String> {
+    match <RcaRunRecord as serde::Deserialize>::deserialize(result) {
+        Ok(record) => headline_of(&record),
+        Err(e) => {
+            log::warn!("[INCIDENTS] a completed run's result has no readable headline: {e}");
+            None
+        }
+    }
 }
 
 fn add_steered_by(summary: &mut RunSummaryFields, user: &str) {
@@ -1568,6 +1604,7 @@ pub fn to_run(m: Model) -> RcaRun {
         pending_question_id: m.pending_question_id,
         questions_asked: m.questions_asked,
         deadline_closed_at: m.deadline_closed_at,
+        run_number: m.run_number,
     }
 }
 
@@ -1593,6 +1630,7 @@ pub fn to_item(m: &Model) -> RcaRunItem {
         cancelled_by: m.cancelled_by.clone(),
         error_reason: error_of(m).map(|e| e.reason),
         has_record: m.result.is_some(),
+        run_number: m.run_number,
     }
 }
 
@@ -1758,6 +1796,10 @@ mod tests {
             verdict: Set(None),
             resolved_by: Set(None),
             triaged_at: Set(None),
+            resolve_cause: Set(None),
+            resolve_note: Set(None),
+            opening_alert_id: Set(None),
+            repeat_key: Set(None),
         }
         .insert(db)
         .await
@@ -2429,6 +2471,7 @@ mod tests {
             outcome: Some("root_cause".to_string()),
             confidence: Some("high".to_string()),
             ended_at: T0 + 60 * SEC,
+            headline: None,
         });
         let r2 = start(&db, "inc-1", T0 + 100 * SEC).await;
         assert_eq!(summary_of(&inc(&db, "inc-1").await).previous, r1_previous);
@@ -2532,6 +2575,76 @@ mod tests {
         let mut expected = vec![new, old[1].clone()];
         expected.sort();
         assert_eq!(ids_of(&db, "inc-c").await, expected);
+    }
+
+    #[tokio::test]
+    async fn a_run_keeps_its_number_after_older_runs_are_pruned() {
+        use RunState::{Completed, Failed};
+        let db = db().await;
+        incident(&db, "inc-1").await;
+        incident(&db, "inc-2").await;
+        let old = history(&db, "inc-1", &[Failed, Failed, Completed, Failed]).await;
+        start(&db, "inc-2", T0).await;
+        let new = start_with_limit(&db, "inc-1", 0).await;
+        let numbers: Vec<(String, Option<i32>)> = runs_of(&db, "inc-1")
+            .await
+            .into_iter()
+            .map(|run| (run.run_id, run.run_number))
+            .collect();
+        assert_eq!(numbers, [(new.clone(), Some(5)), (old[2].clone(), Some(3))]);
+        finish(&db, &new, Failed, T0 + 9_000 * SEC).await;
+        let next = start(&db, "inc-1", T0 + 9_001 * SEC).await;
+        let next = run(&db, &next).await.unwrap();
+        assert_eq!(to_item(&next).run_number, Some(6));
+        assert_eq!(to_run(next).run_number, Some(6));
+        assert_eq!(runs_of(&db, "inc-2").await[0].run_number, Some(1));
+
+        let on_alert = new_run(RunSubjectType::Alert, "alert-1");
+        let started = start_run_with(&db, on_alert, guards(T0), None, None).await;
+        assert!(matches!(started, Ok(StartResult::Started { .. })));
+        assert_eq!(runs_of(&db, "alert-1").await[0].run_number, None);
+    }
+
+    /// A result as a completed run stores it, answering `cause`.
+    fn answered(cause: &str) -> serde_json::Value {
+        serde_json::json!({
+            "schema_version": 1,
+            "outcome": "root_cause_identified",
+            "verdict": {
+                "probable_cause": cause,
+                "confidence": "high",
+                "page_recommendation": {"action": "page", "reason": "r"},
+                "report_ref": "inc-1/rca/1",
+            },
+        })
+    }
+
+    #[tokio::test]
+    async fn a_completed_run_leaves_its_headline_and_the_next_run_keeps_it_as_previous() {
+        let db = db().await;
+        incident(&db, "inc-1").await;
+        let headline = Some("The pool is exhausted".to_string());
+        let r1 = start(&db, "inc-1", T0).await;
+        let mut done = finish_update(RunState::Completed, T0 + SEC);
+        done.result = Some(answered("The pool is exhausted"));
+        assert!(update_run_with(&db, ORG, &r1, done).await.unwrap());
+        assert_eq!(summary_of(&inc(&db, "inc-1").await).headline, headline);
+
+        for (n, state) in (1..).zip([RunState::Failed, RunState::Cancelled]) {
+            let run = start(&db, "inc-1", T0 + n * 100 * SEC).await;
+            let mut ended = finish_update(state, T0 + (n * 100 + 1) * SEC);
+            ended.result = Some(answered("Not finished"));
+            assert!(update_run_with(&db, ORG, &run, ended).await.unwrap());
+            let summary = summary_of(&inc(&db, "inc-1").await);
+            assert_eq!(summary.headline, None, "{state}");
+            assert_eq!(summary.previous.unwrap().headline, headline, "{state}");
+        }
+
+        let unreadable = start(&db, "inc-1", T0 + 900 * SEC).await;
+        let mut done = finish_update(RunState::Completed, T0 + 901 * SEC);
+        done.result = Some(serde_json::json!("not a record"));
+        assert!(update_run_with(&db, ORG, &unreadable, done).await.unwrap());
+        assert_eq!(summary_of(&inc(&db, "inc-1").await).headline, None);
     }
 
     /// Live runs are never pruned.
@@ -3596,6 +3709,7 @@ mod tests {
             pending_question_id: None,
             questions_asked: 0,
             deadline_closed_at: None,
+            run_number: None,
         })
         .insert(db)
         .await

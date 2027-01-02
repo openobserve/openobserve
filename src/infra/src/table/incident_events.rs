@@ -13,7 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use config::meta::alerts::incidents::IncidentEvent;
+use config::meta::{
+    alerts::incidents::{IncidentEvent, Resolution, SYSTEM_USER_EMAIL},
+    oncall::ResolutionCause,
+};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
     QuerySelect, Select, Set, TransactionTrait, sea_query::LockType,
@@ -217,11 +220,13 @@ fn build_reconstructed_events(
     if let Some(resolved_at) = resolved_at {
         events.push(IncidentEvent {
             timestamp: resolved_at,
-            // The acting user is not recorded on the incident row; `None` reads as
-            // system-resolved, which is the truthful choice over guessing an identity.
+            // `None` reads as system-resolved, the truthful choice over guessing an identity;
+            // the caller names the closer when the row recorded one.
             event_type: IncidentEventType::Resolved {
                 user_id: None,
                 reason: None,
+                cause: None,
+                note: None,
             },
         });
     }
@@ -306,11 +311,14 @@ pub async fn reconstruct_if_empty(
         .all(&txn)
         .await?;
 
-    let events = build_reconstructed_events(
+    let mut events = build_reconstructed_events(
         incident.created_at,
         incident.resolved_at,
         alerts.into_iter(),
     );
+    if let Some(resolution) = recorded_resolution(&incident) {
+        name_closer(&mut events, &resolution);
+    }
     let events_json = encode_events(&events)?;
     let count = events.len();
 
@@ -338,6 +346,28 @@ pub async fn reconstruct_if_empty(
     Ok(Some(count))
 }
 
+/// The person who closed the incident; an automatic close names nobody on its timeline.
+fn recorded_resolution(incident: &super::entity::alert_incidents::Model) -> Option<Resolution> {
+    let by = incident.resolved_by.clone()?;
+    (by != SYSTEM_USER_EMAIL).then(|| Resolution {
+        by,
+        cause: incident
+            .resolve_cause
+            .as_deref()
+            .and_then(ResolutionCause::from_str_opt),
+        note: incident.resolve_note.clone(),
+    })
+}
+
+fn name_closer(events: &mut [IncidentEvent], resolution: &Resolution) {
+    use config::meta::alerts::incidents::IncidentEventType;
+    for event in events {
+        if matches!(event.event_type, IncidentEventType::Resolved { .. }) {
+            event.event_type = IncidentEvent::resolved_with(resolution).event_type;
+        }
+    }
+}
+
 /// Append a generic event to an incident's event timeline
 pub async fn append(
     org_id: &str,
@@ -354,8 +384,23 @@ pub async fn ensure_resolved(
     resolved_at: i64,
     user_id: &str,
 ) -> Result<(), sea_orm::DbErr> {
+    let resolution = Resolution {
+        by: user_id.to_string(),
+        cause: None,
+        note: None,
+    };
+    ensure_resolution(org_id, incident_id, resolved_at, &resolution).await
+}
+
+/// [`ensure_resolved`] with the cause and note the person recorded.
+pub async fn ensure_resolution(
+    org_id: &str,
+    incident_id: &str,
+    resolved_at: i64,
+    resolution: &Resolution,
+) -> Result<(), sea_orm::DbErr> {
     let txn = get_orm_client_rw().await.begin().await?;
-    let mut event = IncidentEvent::resolved(Some(user_id.to_string()));
+    let mut event = IncidentEvent::resolved_with(resolution);
     event.timestamp = resolved_at;
     append_once_in(&txn, org_id, incident_id, event, true).await?;
     txn.commit().await
@@ -550,9 +595,12 @@ async fn append_once_in(
         Some(model) => {
             let mut events = decode_events(org_id, incident_id, &model.events);
             if resolution && has_resolution(&events, event.timestamp) {
-                return Ok(());
+                if !explain_automatic(&mut events, event) {
+                    return Ok(());
+                }
+            } else {
+                events.push(event);
             }
-            events.push(event);
             let events_json = encode_events(&events)?;
 
             let mut active: incident_events::ActiveModel = model.into();
@@ -573,13 +621,13 @@ async fn append_once_in(
     Ok(())
 }
 
+/// A status update counts: whoever posts one is working the incident.
 fn has_person_comment(events: &[IncidentEvent]) -> bool {
-    events.iter().any(|e| {
-        matches!(
-            &e.event_type,
-            config::meta::alerts::incidents::IncidentEventType::Comment { user_id, .. }
-                if user_id != SYSTEM_COMMENTER
-        )
+    use config::meta::alerts::incidents::IncidentEventType;
+    events.iter().any(|e| match &e.event_type {
+        IncidentEventType::Comment { user_id, .. } => user_id != SYSTEM_COMMENTER,
+        IncidentEventType::StatusUpdate { .. } => true,
+        _ => false,
     })
 }
 
@@ -591,6 +639,29 @@ fn has_resolution(events: &[IncidentEvent], resolved_at: i64) -> bool {
                 config::meta::alerts::incidents::IncidentEventType::Resolved { .. }
             )
     })
+}
+
+/// Puts the cause a person gave on the automatic close they answered; false when nothing changed.
+/// The sweep records its close a moment after the row's `resolved_at`, which `given` carries.
+fn explain_automatic(events: &mut [IncidentEvent], given: IncidentEvent) -> bool {
+    use config::meta::alerts::incidents::IncidentEventType::Resolved;
+    if !matches!(&given.event_type, Resolved { cause, note, .. } if cause.is_some() || note.is_some())
+    {
+        return false;
+    }
+    let automatic = events.iter_mut().find(|event| {
+        event.timestamp >= given.timestamp
+            && matches!(
+                &event.event_type,
+                Resolved { user_id, cause: None, note: None, .. }
+                    if user_id.as_deref().is_none_or(|user| user == SYSTEM_USER_EMAIL)
+            )
+    });
+    let Some(automatic) = automatic else {
+        return false;
+    };
+    automatic.event_type = given.event_type;
+    true
 }
 
 /// Row lock so concurrent rewrites cannot drop each other's event; SQLite has no `FOR UPDATE`.
@@ -1003,6 +1074,80 @@ mod tests {
                 .any(|e| matches!(e.event_type, IncidentEventType::Unknown(_))),
             "reconstructed events must decode as known types"
         );
+    }
+
+    #[test]
+    fn a_rebuilt_close_names_the_person_the_row_recorded_with_the_cause_and_note() {
+        let mut events = build_reconstructed_events(10, Some(30), std::iter::empty());
+        let resolution = Resolution {
+            by: "ana@example.com".to_string(),
+            cause: Some(ResolutionCause::NoisyThreshold),
+            note: Some("Raised it".to_string()),
+        };
+        name_closer(&mut events, &resolution);
+        assert!(matches!(events[0].event_type, IncidentEventType::Created));
+        assert_eq!(events[1].timestamp, 30);
+        let IncidentEventType::Resolved {
+            user_id,
+            cause,
+            note,
+            ..
+        } = &events[1].event_type
+        else {
+            panic!("expected Resolved, got {:?}", events[1].event_type);
+        };
+        assert_eq!(user_id.as_deref(), Some("ana@example.com"));
+        assert_eq!(*cause, resolution.cause);
+        assert_eq!(*note, resolution.note);
+    }
+
+    #[test]
+    fn a_later_cause_goes_on_the_automatic_close_recorded_just_after_the_row() {
+        let close = |at: i64, by: Option<&str>| {
+            let mut event = IncidentEvent::resolved(by.map(str::to_string));
+            event.timestamp = at;
+            event
+        };
+        let given = |at: i64| {
+            let mut event = IncidentEvent::resolved_with(&Resolution {
+                by: "ana@example.com".to_string(),
+                cause: Some(ResolutionCause::NoisyThreshold),
+                note: None,
+            });
+            event.timestamp = at;
+            event
+        };
+        let causes = |events: &[IncidentEvent]| -> Vec<bool> {
+            let explained = |event: &IncidentEvent| matches!(&event.event_type, IncidentEventType::Resolved { cause, .. } if cause.is_some());
+            events.iter().map(explained).collect()
+        };
+
+        let mut events = vec![close(10, None), close(35, None)];
+        assert!(explain_automatic(&mut events, given(30)));
+        assert_eq!(causes(&events), [false, true]);
+        assert_eq!(events[1].timestamp, 35);
+        assert!(!explain_automatic(&mut events, given(30)));
+
+        let mut by_person = vec![close(35, Some("bo@example.com"))];
+        assert!(!explain_automatic(&mut by_person, given(30)));
+    }
+
+    #[test]
+    fn a_status_update_counts_as_a_persons_comment_and_a_system_comment_does_not() {
+        use config::meta::alerts::incidents::IncidentStatus;
+        let update = IncidentEvent::status_update("ana", "On it", IncidentStatus::Open, None);
+        for (event, counts) in [
+            (update, true),
+            (IncidentEvent::comment("ana", "hi"), true),
+            (IncidentEvent::comment(SYSTEM_COMMENTER, "hi"), false),
+            (IncidentEvent::resolved(None), false),
+        ] {
+            assert_eq!(
+                has_person_comment(std::slice::from_ref(&event)),
+                counts,
+                "{event:?}"
+            );
+        }
     }
 
     /// `append` and `append_in` write identical rows, with and without an existing row.

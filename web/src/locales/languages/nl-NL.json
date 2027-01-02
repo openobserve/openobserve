@@ -13131,7 +13131,6 @@
         "cancelledByChecks": "Geannuleerd door {user} om {time} UTC na {duration}. {done} van {total} controles voltooid; de gedeeltelijke resultaten hieronder vormen geen eindconclusie.",
         "cancelledAtChecks": "Geannuleerd om {time} UTC na {duration}. {done} van {total} controles voltooid; de gedeeltelijke resultaten hieronder vormen geen eindconclusie.",
         "loadingReport": "Rapport laden…",
-        "readFullReport": "Lees het volledige rapport op het tabblad Rapport",
         "reportLoadFailedTitle": "Kon het rapport niet laden",
         "reportAfterRunText": "De agent controleert nog. De stappen verschijnen in de onderzoeks-thread op het tabblad Incidentanalyse zodra ze gebeuren.",
         "noReportTitle": "Geen rapport voor deze uitvoering",

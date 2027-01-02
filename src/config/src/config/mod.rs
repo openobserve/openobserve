@@ -229,7 +229,12 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 212: index security_entity_evaluations by entity, for the second-detection check.
 // 213: add alert_incidents closing verdict, closer and first action, for SOC metrics.
 // 214: eval_job_states scheduler facts (cursor, skipped range, error); drop shared eval watermarks.
-pub const DB_SCHEMA_VERSION: u64 = 214;
+// 215: add alert_incidents.resolve_cause and resolve_note.
+// 216: add alert_incidents.opening_alert_id and repeat_key, keyed for the last 30 days.
+// 217: index alert_incidents by org with created_at and last_alert_at.
+// 218: add rca_runs.run_number, a run's number on its incident.
+// 219: add alert_incident_alerts.actual_value, the value that fired an alert.
+pub const DB_SCHEMA_VERSION: u64 = 219;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables

@@ -44,7 +44,8 @@ use serde_json::{Map, Value};
 pub use summary::{
     RcaRunSummary, ShownChangeState, SummaryCard, SummaryCause, SummaryHypothesis,
     SummaryStatusChange, SummarySuspectChange, SummaryTimelineEntry, TimelineView, VerdictSoFar,
-    VerdictSoFarLabel, hypotheses_view, summary_from_record, summary_legacy, summary_live,
+    VerdictSoFarLabel, headline_of, hypotheses_view, summary_from_record, summary_legacy,
+    summary_live,
 };
 use utoipa::ToSchema;
 

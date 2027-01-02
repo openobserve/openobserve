@@ -15,18 +15,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <section
+  <RcaSection
     ref="section"
     data-test="rca-hypotheses"
-    :aria-labelledby="headingId"
-    class="flex flex-col"
+    :title="t('alerts.incidents.rcaSummary.hypotheses')"
+    :boxed="boxed"
+    icon="track-changes"
+    tone="purple"
+    head-class="mb-1 flex items-baseline gap-2"
   >
-    <div class="mb-1 flex items-baseline gap-2">
-      <h3 :id="headingId" class="text-text-heading m-0 text-base font-bold">
-        {{ t("alerts.incidents.rcaSummary.hypotheses") }}
-      </h3>
-      <span class="text-text-secondary text-xs">{{ hypotheses.length }}</span>
-    </div>
+    <template #head>
+      <span class="text-text-secondary text-xs">{{
+        boxed && rootCauses > 0
+          ? t("alerts.incidents.v8.analysis.countNote", {
+              count: hypotheses.length,
+              note: t("alerts.incidents.v8.analysis.rootCauses", { count: rootCauses }, rootCauses),
+            })
+          : hypotheses.length
+      }}</span>
+    </template>
 
     <p
       v-if="hypotheses.length === 0"
@@ -38,7 +45,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <ul
       v-if="rows.length > 0"
-      class="rounded-default border-border-default bg-surface-base divide-border-default m-0 mt-1.5 list-none divide-y border p-0"
+      class="rounded-default border-border-default bg-surface-base divide-border-default @container/hypotheses m-0 list-none divide-y border p-0"
+      :class="{ 'mt-1.5': !boxed }"
     >
       <RcaFoldRow
         v-for="{ hypothesis, group } in rows"
@@ -48,14 +56,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :data-group="group"
         :data-hypothesis-id="hypothesis.id"
         tabindex="-1"
-        class="transition-colors duration-700 outline-none"
+        class="transition-colors duration-700 outline-none @max-xl/hypotheses:flex-col @max-xl/hypotheses:items-stretch"
         :class="{ 'bg-surface-tint-accent': highlighted === hypothesis.id }"
         :muted="hypothesis.status === 'ruled_out'"
         :open="expanded.has(hypothesis.id)"
         @update:open="setExpanded(hypothesis.id, $event)"
       >
         <template #lead>
-          <span class="w-32 shrink-0">
+          <span class="w-32 shrink-0 @max-xl/hypotheses:w-auto">
             <RcaPill
               data-test="rca-hypothesis-status"
               :tone="RCA_HYPOTHESIS_TONE[hypothesis.status]"
@@ -77,7 +85,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </span>
         </template>
         <template v-if="canSteer || pending.has(hypothesis.id)" #actions>
-          <span class="flex shrink-0 items-center gap-1">
+          <span class="flex shrink-0 items-center gap-1 @max-xl/hypotheses:px-2">
             <!-- A finished run takes no actions, whatever the steering view still says. -->
             <template v-if="canSteer && live">
               <OButton
@@ -110,11 +118,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <template #body>
           <div
             v-if="hypothesis.reason"
-            class="text-text-secondary text-compact ps-35 [text-wrap:pretty] max-md:ps-0"
+            class="text-text-secondary text-compact ps-35 [text-wrap:pretty] max-md:ps-0 @max-xl/hypotheses:ps-0"
           >
             <RcaInlineText :text="hypothesis.reason" />
           </div>
-          <div class="flex flex-wrap items-center gap-1 ps-35 max-md:ps-0">
+          <div class="flex flex-wrap items-center gap-1 ps-35 max-md:ps-0 @max-xl/hypotheses:ps-0">
             <OButton
               v-for="number in hypothesis.evidence_numbers"
               :key="number"
@@ -167,10 +175,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-if="historyOpen.has(hypothesis.id)"
             :id="historyId(hypothesis.id)"
             data-test="rca-hypothesis-history"
-            class="text-text-secondary m-0 flex list-none flex-col gap-0.5 p-0 ps-35 font-mono text-xs max-md:ps-0"
+            class="text-text-secondary m-0 flex list-none flex-col gap-0.5 p-0 ps-35 font-mono text-xs max-md:ps-0 @max-xl/hypotheses:ps-0"
           >
             <li v-for="(change, idx) in hypothesis.history" :key="idx">
-              {{ rcaStatusHistoryLine(change) }}
+              {{ rcaStatusHistoryLine(change, timezone) }}
             </li>
           </ol>
           <RcaEvidenceCard
@@ -186,11 +194,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
       </RcaFoldRow>
     </ul>
-  </section>
+  </RcaSection>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref, useId } from "vue";
+import {
+  computed,
+  nextTick,
+  onUnmounted,
+  ref,
+  useId,
+  watch,
+  type ComponentPublicInstance,
+} from "vue";
+import { useViewerTimezone } from "@/composables/downtimes/useViewerTimezone";
 import OButton from "@/lib/core/Button/OButton.vue";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 import type {
@@ -210,6 +227,7 @@ import RcaEvidenceCard from "./RcaEvidenceCard.vue";
 import RcaFoldRow from "./RcaFoldRow.vue";
 import RcaInlineText from "./RcaInlineText.vue";
 import RcaPill from "./RcaPill.vue";
+import RcaSection from "./RcaSection.vue";
 
 const props = withDefaults(
   defineProps<{
@@ -225,8 +243,17 @@ const props = withDefaults(
     pending?: Map<string, string>;
     /** An action is being sent. */
     sending?: boolean;
+    /** The incident page's card, whose rows start open. */
+    boxed?: boolean;
   }>(),
-  { outcome: undefined, canSteer: false, live: true, pending: () => new Map(), sending: false },
+  {
+    outcome: undefined,
+    canSteer: false,
+    live: true,
+    pending: () => new Map(),
+    sending: false,
+    boxed: false,
+  },
 );
 
 defineEmits<{
@@ -234,9 +261,9 @@ defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
-const headingId = useId();
+const timezone = useViewerTimezone();
 const baseId = useId();
-const section = ref<HTMLElement | null>(null);
+const section = ref<ComponentPublicInstance | null>(null);
 
 const ACTION_LABEL: Record<RcaSteerAction, I18nText> = {
   disprove: t("alerts.incidents.rcaSteer.action.disprove"),
@@ -275,6 +302,26 @@ const setExpanded = (id: string, value: boolean) => {
   expanded.value = next;
 };
 
+// Each row opens once, so one the reader closed stays closed while a live run updates it.
+const seen = new Set<string>();
+watch(
+  () => (props.boxed ? props.hypotheses.map((hypothesis) => hypothesis.id) : []),
+  (ids) => {
+    const added = ids.filter((id) => !seen.has(id));
+    if (!added.length) return;
+    added.forEach((id) => seen.add(id));
+    expanded.value = new Set([...expanded.value, ...added]);
+  },
+  { immediate: true },
+);
+
+/** Causes the shown outcome confirms. */
+const rootCauses = computed(() =>
+  props.outcome === "root_cause_identified" || props.outcome === "multiple_root_causes"
+    ? props.hypotheses.filter((hypothesis) => hypothesis.status === "root_cause").length
+    : 0,
+);
+
 const historyOpen = ref(new Set<string>());
 const toggleHistory = (id: string) => {
   const next = new Set(historyOpen.value);
@@ -301,7 +348,8 @@ let highlightTimer: number | undefined;
 const showHypothesis = async (id: string) => {
   setExpanded(id, true);
   await nextTick();
-  const rowEls = section.value?.querySelectorAll<HTMLElement>("[data-hypothesis-id]") ?? [];
+  const root = section.value?.$el as HTMLElement | undefined;
+  const rowEls = root?.querySelectorAll<HTMLElement>("[data-hypothesis-id]") ?? [];
   const row = [...rowEls].find((el) => el.dataset.hypothesisId === id);
   if (!row) return;
   row.scrollIntoView({ block: "center", behavior: "smooth" });

@@ -142,6 +142,7 @@ import incidentsService, {
   Incident,
   IncidentWithAlerts,
   IncidentAlert,
+  type IncidentCorrelatedStreams,
 } from "@/services/incidents";
 import serviceStreamsApi, { buildChipDimensionsFromFilters } from "@/services/service_streams";
 import oncallService from "@/services/oncall";
@@ -164,6 +165,7 @@ import {
 import type { RcaLiveEvent } from "@/services/incidents";
 import awsConfig from "@/aws-exports";
 import { formatToReadable } from "@/utils/date";
+import ODimensionChip from "@/lib/core/Badge/ODimensionChip.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import alertsService from "@/services/alerts";
 import autoresolveService from "@/services/autoresolve";
@@ -173,7 +175,8 @@ import { autoresolveSummary } from "@/test/unit/helpers/alertAutoResolve";
 import { firingAlertsQuery } from "@/services/alerts.queries";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
-import IncidentTimeline from "./IncidentTimeline.vue";
+import IncidentResolveDialog from "./incidentDetail/header/IncidentResolveDialog.vue";
+import { DEFAULT_INCIDENT_TABS } from "./incidentDetail/incidentTabs";
 import { DateTime } from "luxon";
 import { incidentAge, unfoldDuration } from "@/utils/incidents/incidentUnfold";
 import { overviewLanes, overviewPeak } from "@/utils/incidents/incidentOverview";
@@ -222,6 +225,26 @@ interface Connection {
 }
 
 const connections: Connection[] = [];
+
+/** What the service answers when nothing correlates. */
+const noStreams: IncidentCorrelatedStreams = {
+  serviceName: "unknown",
+  matchedDimensions: {},
+  additionalDimensions: {},
+  logStreams: [],
+  metricStreams: [],
+  traceStreams: [],
+  correlationData: null,
+};
+
+/** Menus drawn open, so a test can pick an item. */
+const menuStubs = {
+  ODropdown: { template: "<div><slot name='trigger' /><slot /></div>" },
+  ODropdownItem: {
+    emits: ["select"],
+    template: "<button v-bind='$attrs' @click=\"$emit('select')\"><slot /></button>",
+  },
+};
 
 describe("IncidentDetailDrawer.vue", () => {
   let wrapper: VueWrapper<any>;
@@ -455,6 +478,18 @@ describe("IncidentDetailDrawer.vue", () => {
       // The error is handled internally, incident details remain null
       expect(wrapper.vm.incidentDetails).toBeNull();
     });
+
+    it.each([
+      [404, "incident-detail-not-found"],
+      [403, "incident-detail-no-access"],
+      [500, "incident-detail-load-error"],
+    ])("says why the page has no incident: %s", async (status, dataTest) => {
+      vi.mocked(incidentsService.get).mockRejectedValue({ response: { status, data: {} } });
+      wrapper = await createWrapper({}, {}, "test-123");
+      await flushPromises();
+
+      expect(wrapper.find(`[data-test="${dataTest}"]`).exists()).toBe(true);
+    });
   });
 
   describe("header live state and the Analysis tab's inputs", () => {
@@ -489,8 +524,9 @@ describe("IncidentDetailDrawer.vue", () => {
       await flushPromises();
       await nextTick();
     };
-    const openTab = async (tab: string) => {
+    const openTab = async (tab: string, view = "analysis") => {
       wrapper.vm.activeTab = tab;
+      wrapper.vm.analysisView = view;
       await flushPromises();
       await nextTick();
     };
@@ -508,11 +544,11 @@ describe("IncidentDetailDrawer.vue", () => {
       createAlert({ alert_fired_at: t0 + i }),
     );
     it.each([
-      ["repeated rows", twoAlerts, "3 firings · 2 alerts", "4"],
+      ["repeated rows", twoAlerts, "3 firings · 2 alerts", "2"],
       ["one firing", [twoAlerts[0]], "1 firing · 1 alert", "1"],
-      ["many rows", manyFirings, "1,234 firings · 1 alert", "1,234"],
+      ["many rows", manyFirings, "1,234 firings · 1 alert", "1"],
     ])(
-      "counts distinct firings and alerts, the tab badge the rows: %s",
+      "counts distinct firings and alerts, the tab badge the alerts: %s",
       async (_c, rows, chip, badge) => {
         await mountWith(rows);
         expect(wrapper.get('[data-test="incident-detail-firings-chip"]').text()).toBe(chip);
@@ -588,8 +624,8 @@ describe("IncidentDetailDrawer.vue", () => {
       try {
         listAlerts.mockResolvedValue({ data: { list: [alertRow("a1", 0, Date.now() * 1000)] } });
         await mountWith([createAlert({ alert_id: "a1" })]);
-        for (const tab of ["incidentAnalysis", "report"]) {
-          await openTab(tab);
+        for (const view of ["analysis", "report"]) {
+          await openTab("incidentAnalysis", view);
           const calls = listAlerts.mock.calls.length;
           listAlerts.mockResolvedValue({ data: { list: [] } });
           await vi.advanceTimersByTimeAsync(30_000);
@@ -646,6 +682,12 @@ describe("IncidentDetailDrawer.vue", () => {
   });
 
   describe("Status Update Actions", () => {
+    const click = async (id: string) => {
+      await wrapper.get(`[data-test="${id}"]`).trigger("click");
+      await flushPromises();
+    };
+    const resolveDialog = () => wrapper.findComponent(IncidentResolveDialog);
+
     beforeEach(async () => {
       wrapper = await createWrapper({}, {}, "1");
 
@@ -662,12 +704,11 @@ describe("IncidentDetailDrawer.vue", () => {
     it("clears the acknowledged-by header after Unacknowledge", async () => {
       wrapper.vm.incidentDetails.status = "acknowledged";
       wrapper.vm.incidentDetails.acknowledged_by = "ana@acme.io";
-      wrapper.vm.editableStatus = "acknowledged";
       (incidentsService.unacknowledge as any).mockResolvedValue({
         data: { status: "open", acknowledged_by: null, acknowledged_at: null },
         ack: { changed: true },
       });
-      await wrapper.vm.handleStatusChange("open");
+      await wrapper.vm.reopenIncident();
       await flushPromises();
       expect(wrapper.vm.incidentDetails.acknowledged_by).toBeNull();
       expect(mockToast.mock.calls.at(-1)?.[0]).toMatchObject({ variant: "success" });
@@ -719,21 +760,39 @@ describe("IncidentDetailDrawer.vue", () => {
       });
     });
 
-    it("offers Unacknowledge in the status menu of an acknowledged incident", async () => {
+    it("offers Unacknowledge in the More menu of an acknowledged incident", async () => {
+      wrapper.unmount();
+      wrapper = await createWrapper({}, {}, "1", menuStubs);
+      await flushPromises();
+      expect(wrapper.find('[data-test="incident-more-unacknowledge"]').exists()).toBe(false);
+
       wrapper.vm.incidentDetails.status = "acknowledged";
-      wrapper.vm.editableStatus = "acknowledged";
       await nextTick();
-      expect(wrapper.vm.statusOptions[0]).toMatchObject({ label: "Unacknowledge", value: "open" });
-      await wrapper.vm.handleStatusChange("open");
+      const item = wrapper.get('[data-test="incident-more-unacknowledge"]');
+      expect(item.text()).toContain("Unacknowledge");
+      await item.trigger("click");
       await flushPromises();
       expect(incidentsService.unacknowledge).toHaveBeenCalledWith("default", "1");
       expect(incidentsService.updateStatus).not.toHaveBeenCalled();
     });
 
     it("should resolve incident", async () => {
-      await wrapper.vm.resolveIncident();
+      vi.mocked(incidentsService.resolve).mockResolvedValue({
+        data: { status: "resolved" },
+      } as never);
+      await click("incident-detail-resolve");
+      resolveDialog().vm.$emit("resolve", {
+        cause: "config_change_or_deploy",
+        note: "rolled back",
+      });
+      await flushPromises();
 
-      expect(incidentsService.updateStatus).toHaveBeenCalledWith("default", "1", "resolved");
+      expect(incidentsService.resolve).toHaveBeenCalledTimes(1);
+      expect(incidentsService.resolve).toHaveBeenCalledWith("default", "1", {
+        cause: "config_change_or_deploy",
+        note: "rolled back",
+      });
+      expect(wrapper.vm.incidentDetails.status).toBe("resolved");
     });
 
     it("should reopen incident", async () => {
@@ -745,34 +804,33 @@ describe("IncidentDetailDrawer.vue", () => {
       expect(incidentsService.updateStatus).toHaveBeenCalledWith("default", "1", "open");
     });
 
-    it.each([
-      ["resolveIncident", "Resolve incident?"],
-      ["reopenIncident", "Reopen incident?"],
-    ])("%s asks first and changes nothing when cancelled", async (action, title) => {
-      mockConfirm.mockResolvedValueOnce(false);
+    it("Resolve asks first and changes nothing when cancelled", async () => {
+      await click("incident-detail-resolve");
+      expect(resolveDialog().props("open")).toBe(true);
+      expect(resolveDialog().findComponent({ name: "ODialog" }).props("title")).toBe(
+        "Resolve incident?",
+      );
 
-      await wrapper.vm[action]();
-
-      expect(mockConfirm).toHaveBeenLastCalledWith(expect.objectContaining({ title }));
+      resolveDialog().vm.$emit("update:open", false);
+      await flushPromises();
+      expect(resolveDialog().props("open")).toBe(false);
+      expect(incidentsService.resolve).not.toHaveBeenCalled();
       expect(incidentsService.updateStatus).not.toHaveBeenCalled();
     });
 
-    it.each([
-      ["resolved", "Resolve incident?"],
-      ["open", "Reopen incident?"],
-    ])(
-      "the status menu's %s asks first and changes nothing when cancelled",
-      async (status, title) => {
-        mockConfirm.mockResolvedValueOnce(false);
+    it("Reopen asks first and changes nothing when cancelled", async () => {
+      mockConfirm.mockResolvedValueOnce(false);
+      wrapper.vm.incidentDetails.status = "resolved";
+      await nextTick();
+      await click("incident-detail-reopen");
 
-        await wrapper.vm.handleStatusChange(status);
+      expect(mockConfirm).toHaveBeenLastCalledWith(
+        expect.objectContaining({ title: "Reopen incident?" }),
+      );
+      expect(incidentsService.updateStatus).not.toHaveBeenCalled();
+    });
 
-        expect(mockConfirm).toHaveBeenLastCalledWith(expect.objectContaining({ title }));
-        expect(incidentsService.updateStatus).not.toHaveBeenCalled();
-      },
-    );
-
-    it("a reopen from the status menu drops the cleared resolve and acknowledgement", async () => {
+    it("a reopen drops the cleared resolve and acknowledgement", async () => {
       wrapper.vm.incidentDetails.status = "resolved";
       wrapper.vm.incidentDetails.resolved_at = 1700000000000000;
       wrapper.vm.incidentDetails.acknowledged_by = "ana@example.com";
@@ -780,7 +838,7 @@ describe("IncidentDetailDrawer.vue", () => {
         data: { status: "open", resolved_at: null, acknowledged_by: null, acknowledged_at: null },
       } as never);
 
-      await wrapper.vm.handleStatusChange("open");
+      await wrapper.vm.reopenIncident();
 
       expect(incidentsService.updateStatus).toHaveBeenCalledWith("default", "1", "open");
       expect(wrapper.vm.incidentDetails.status).toBe("open");
@@ -837,7 +895,7 @@ describe("IncidentDetailDrawer.vue", () => {
     });
 
     it("should trigger RCA analysis on the spawned path", async () => {
-      await wrapper.vm.triggerRca();
+      await wrapper.vm.analysis.rca.trigger();
 
       expect(incidentsService.triggerRca).toHaveBeenCalledWith(
         "default",
@@ -850,7 +908,7 @@ describe("IncidentDetailDrawer.vue", () => {
     it("should reload incident details after RCA starts", async () => {
       vi.mocked(incidentsService.get).mockClear();
 
-      await wrapper.vm.triggerRca();
+      await wrapper.vm.analysis.rca.trigger();
 
       expect(incidentsService.get).toHaveBeenCalledWith("default", "1");
     });
@@ -859,7 +917,7 @@ describe("IncidentDetailDrawer.vue", () => {
       mockToast.mockClear();
       (incidentsService.triggerRca as any).mockRejectedValue(new Error("RCA failed"));
 
-      await wrapper.vm.triggerRca();
+      await wrapper.vm.analysis.rca.trigger();
 
       const errCall = mockToast.mock.calls.find((c: any[]) => c[0].variant === "error");
       expect(errCall).toBeTruthy();
@@ -880,7 +938,7 @@ describe("IncidentDetailDrawer.vue", () => {
         },
       });
 
-      await wrapper.vm.triggerRca();
+      await wrapper.vm.analysis.rca.trigger();
 
       expect(incidentsService.triggerRca).toHaveBeenCalledTimes(1);
       expect(mockPromptForConsent).not.toHaveBeenCalled();
@@ -888,7 +946,7 @@ describe("IncidentDetailDrawer.vue", () => {
         variant: "error",
         message: "Investigation is not configured for this organization",
       });
-      expect(wrapper.vm.rcaTriggering).toBe(false);
+      expect(wrapper.vm.analysis.rca.triggering).toBe(false);
     });
   });
 
@@ -900,7 +958,7 @@ describe("IncidentDetailDrawer.vue", () => {
       await flushPromises();
     });
 
-    it("should include the displayed report in context data", async () => {
+    it("reads the text of the report on display after a reload", async () => {
       (incidentsService.get as any).mockResolvedValue({
         data: createIncidentWithAlerts({
           id: "1",
@@ -945,55 +1003,24 @@ describe("IncidentDetailDrawer.vue", () => {
           },
         }),
       });
-      await wrapper.vm.reloadRca();
+      await wrapper.vm.analysis.rca.reload();
       await flushPromises();
 
       expect(incidentsService.getRcaRun).toHaveBeenCalledWith("default", "1", "run-7");
-      expect(wrapper.vm.incidentContextData.rca_analysis).toContain("Report of run-7");
+      expect(wrapper.vm.analysis.rca.reportText).toContain("Report of run-7");
     });
   });
 
   describe("Utility Functions - Status Labels", () => {
     beforeEach(async () => {
-      wrapper = await createWrapper();
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
     });
 
-    it("should return status as-is for unknown status", () => {
-      expect(wrapper.vm.getStatusLabel("custom-status")).toBe("custom-status");
-    });
-  });
-
-  describe("Utility Functions - Trigger Durations", () => {
-    beforeEach(async () => {
-      wrapper = await createWrapper();
-    });
-
-    it("reads the period as minutes", () => {
-      expect(wrapper.vm.formatPeriod(10)).toBe("10 min");
-      expect(wrapper.vm.formatPeriod(90)).toBe("90 min");
-    });
-
-    it("reads the frequency as seconds", () => {
-      expect(wrapper.vm.formatFrequency({ frequency: 3600, frequency_type: "minutes" })).toBe(
-        "60 min",
-      );
-      expect(wrapper.vm.formatFrequency({ frequency: 90, frequency_type: "minutes" })).toBe(
-        "1 min 30 sec",
-      );
-      expect(wrapper.vm.formatFrequency({ frequency: 30, frequency_type: "minutes" })).toBe(
-        "30 sec",
-      );
-    });
-
-    it("shows the cron expression for a cron frequency", () => {
-      expect(
-        wrapper.vm.formatFrequency({ frequency: 0, frequency_type: "cron", cron: "0 */5 * * * *" }),
-      ).toBe("0 */5 * * * *");
-    });
-
-    it("shows N/A when the value is missing", () => {
-      expect(wrapper.vm.formatPeriod(undefined)).toBe("N/A");
-      expect(wrapper.vm.formatFrequency(undefined)).toBe("N/A");
+    it("should return status as-is for unknown status", async () => {
+      wrapper.vm.incidentDetails.status = "custom-status";
+      await nextTick();
+      expect(wrapper.get('[data-test="incident-detail-status-chip"]').text()).toBe("custom-status");
     });
   });
 
@@ -1001,15 +1028,17 @@ describe("IncidentDetailDrawer.vue", () => {
     const mountWithTriggerCondition = async (triggerCondition: Record<string, unknown>) => {
       (incidentsService.get as any).mockResolvedValue({
         data: {
-          ...createIncidentWithAlerts({ id: "test-123" }),
+          ...createIncidentWithAlerts({
+            id: "test-123",
+            triggers: [createAlert({ alert_id: "a1" })],
+          }),
           alerts: [{ id: "a1", name: "cpu_high", trigger_condition: triggerCondition }],
         },
       });
       wrapper = await createWrapper({}, {}, "test-123");
       await flushPromises();
       wrapper.vm.activeTab = "alertTriggers";
-      wrapper.vm.selectedAlertIndex = 0;
-      await nextTick();
+      await flushPromises();
     };
 
     const detailValue = (field: "threshold" | "silence") =>
@@ -1049,7 +1078,7 @@ describe("IncidentDetailDrawer.vue", () => {
       await flushPromises();
 
       expect(wrapper.vm.incidentDetails.topology_context).toBeUndefined();
-      expect(wrapper.vm.rcaSummary).toBeNull();
+      expect(wrapper.vm.analysis.rca.summary).toBeNull();
     });
   });
 
@@ -1109,7 +1138,7 @@ describe("IncidentDetailDrawer.vue", () => {
       await wrapper.vm.acknowledgeIncident();
       expect(incidentsService.acknowledge).toHaveBeenCalledWith("custom-org", expect.any(String));
 
-      await wrapper.vm.triggerRca();
+      await wrapper.vm.analysis.rca.trigger();
       expect(incidentsService.triggerRca).toHaveBeenCalledWith(
         "custom-org",
         "1",
@@ -1153,11 +1182,22 @@ describe("IncidentDetailDrawer.vue", () => {
     });
 
     it.each([
-      ["UTC", "2023-11-14 22:13", "2023-11-14 22:00", "UTC", "2023-11-14 23:13"],
-      ["America/New_York", "2023-11-14 17:13", "2023-11-14 17:00", "EST", "2023-11-14 18:13"],
+      ["UTC", "Nov 14, 2023, 22:13", "Nov 14, 2023, 22:00", "UTC", "Nov 14, 2023, 23:13"],
+      [
+        "America/New_York",
+        "Nov 14, 2023, 17:13",
+        "Nov 14, 2023, 17:00",
+        "EST",
+        "Nov 14, 2023, 18:13",
+      ],
     ])(
       "writes every time in the picked zone, %s, on Overview, Activity and Alert Triggers",
       async (zone, firstFiring, firstBucket, zoneName, mutedUntil) => {
+        const clock = firstFiring.slice(-5);
+        const [hour] = clock.split(":");
+        vi.mocked(incidentsService.getEvents).mockResolvedValue({
+          data: { events: [{ timestamp: t0, type: "Acknowledged", data: { user_id: "sam" } }] },
+        } as never);
         await openOverview(
           {
             status: "resolved",
@@ -1181,13 +1221,15 @@ describe("IncidentDetailDrawer.vue", () => {
         expect(wrapper.get('[data-test="incident-detail-muted-banner"]').text()).toContain(
           `${mutedUntil} · `,
         );
-        expect(wrapper.get('[data-test="incident-overview-alerts-caption"]').text()).toContain(
-          firstBucket,
-        );
+        const axis = wrapper.get('[data-test="incident-firing-timeline-axis"]').text();
+        expect(axis).toContain(`${hour}:15`);
+        expect(wrapper.get('[data-test="incident-overview-alerts"]').text()).toContain(zoneName);
         wrapper.vm.activeTab = "activity";
         await flushPromises();
-        const activityTime = wrapper.findComponent(IncidentTimeline).props("formatTime");
-        expect(activityTime(t0)).toMatch(new RegExp(`^${firstFiring} · `));
+        const acknowledged = wrapper
+          .findAll('[data-test="incident-activity-row"]')
+          .find((row) => row.text().includes("sam"));
+        expect(acknowledged?.get("time").text()).toBe(clock);
         wrapper.vm.activeTab = "alertTriggers";
         await flushPromises();
         const cells = wrapper.findAllComponents(OTimeCell);
@@ -1218,13 +1260,17 @@ describe("IncidentDetailDrawer.vue", () => {
         expect(text).not.toContain(tr(gone));
       }
       expect(text).not.toContain("Checkout errors");
-      expect(text.split("2023-11-14 22:13").length - 1).toBe(1);
+      // Key moments tells the same firing as a story, so the facts are the tile and the Details card.
+      const facts = ["step-first", "timeline"].map((key) =>
+        overview().get(`[data-test="incident-overview-${key}"]`).text(),
+      );
+      expect(facts.join(" ").split("Nov 14, 2023, 22:13").length - 1).toBe(1);
       expect(overview().findAll('[data-test="incident-overview-timeline"]')).toHaveLength(1);
       for (const key of ["step-first", "step-peak", "step-latest", "fact-active", "fact-updated"]) {
         expect(overview().findAll(`[data-test="incident-overview-${key}"]`)).toHaveLength(1);
       }
       expect(wrapper.get('[data-test="incident-overview-step-peak"]').text()).toContain(
-        "2023-11-14 22:30",
+        "Nov 14, 2023, 22:30",
       );
       const copy = wrapper.get('[data-test="incident-overview-copy-id"]');
       expect(copy.element.tagName).toBe("BUTTON");
@@ -1382,9 +1428,9 @@ describe("IncidentDetailDrawer.vue", () => {
         expect(linkedTo.map((query) => query.get("panelSvc"))).toEqual(linked);
         expect(linkedTo.every((query) => query.get("tab") === "services-catalog")).toBe(true);
         for (const query of linkedTo) {
-          expect(query.get("from")).toBe(String(wrapper.vm.telemetryTimeRange.startTime));
+          expect(query.get("from")).toBe(String(wrapper.vm.correlation.timeRange.startTime));
           if (status === "resolved")
-            expect(query.get("to")).toBe(String(wrapper.vm.telemetryTimeRange.endTime));
+            expect(query.get("to")).toBe(String(wrapper.vm.correlation.timeRange.endTime));
           expect(Number(query.get("to"))).toBeGreaterThan(Number(query.get("from")));
         }
         const services = wrapper.find('[data-test="incident-overview-services"]');
@@ -1405,38 +1451,16 @@ describe("IncidentDetailDrawer.vue", () => {
       },
     );
 
-    const menuStubs = {
-      ODropdown: { template: "<div><slot name='trigger' /><slot /></div>" },
-      ODropdownItem: {
-        emits: ["select"],
-        template: "<button v-bind='$attrs' @click=\"$emit('select')\"><slot /></button>",
-      },
-    };
-    it.each([
-      [
-        "status",
-        "incident-status-menu-resolved",
-        () =>
-          expect(incidentsService.updateStatus).toHaveBeenCalledWith("default", "1", "resolved"),
-      ],
-      [
-        "severity",
-        "incident-severity-menu-P3",
-        () =>
-          expect(incidentsService.updateIncident).toHaveBeenCalledWith("default", "1", {
-            severity: "P3",
-          }),
-      ],
-    ])(
-      "the header %s chip's menu changes it through the incident API",
-      async (_c, item, called) => {
-        await openOverview({ status: "open", severity: "P1" }, menuStubs);
-        expect(wrapper.find('[data-test^="incident-manage-"]').exists()).toBe(false);
-        await wrapper.get(`[data-test="${item}"]`).trigger("click");
-        await flushPromises();
-        called();
-      },
-    );
+    it("the header's severity menu changes it through the incident API, and the status is no menu", async () => {
+      await openOverview({ status: "open", severity: "P1" }, menuStubs);
+      expect(wrapper.find('[data-test^="incident-manage-"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test^="incident-status-menu-"]').exists()).toBe(false);
+      await wrapper.get('[data-test="incident-severity-menu-P3"]').trigger("click");
+      await flushPromises();
+      expect(incidentsService.updateIncident).toHaveBeenCalledWith("default", "1", {
+        severity: "P3",
+      });
+    });
   });
 
   describe("subject tabs (View by) — matchedSetId / chipDimensions", () => {
@@ -1485,11 +1509,11 @@ describe("IncidentDetailDrawer.vue", () => {
     it("should build chipDimensions from the correlation response and semantic groups", async () => {
       (incidentsService.getCorrelatedStreams as any).mockResolvedValue(correlatedStreamsWithSet());
 
-      await wrapper.vm.refreshCorrelation();
+      await wrapper.vm.correlation.refresh();
       await flushPromises();
 
       // Access the (lazy) computed first so it evaluates and invokes the helper.
-      expect(wrapper.vm.correlationChipDimensions).toEqual({ k8s_pod_name: "pod-abc" });
+      expect(wrapper.vm.correlation.chipDimensions).toEqual({ k8s_pod_name: "pod-abc" });
 
       const resp = correlatedStreamsWithSet().correlationData;
       expect(buildChipDimensionsFromFilters).toHaveBeenCalledWith(
@@ -1521,21 +1545,21 @@ describe("IncidentDetailDrawer.vue", () => {
         ],
       });
 
-      await wrapper.vm.refreshCorrelation();
+      await wrapper.vm.correlation.refresh();
       await flushPromises();
 
-      expect(wrapper.vm.correlationData.logStreams).toEqual([]);
-      expect(wrapper.vm.correlationData.traceStreams[0].filters).toEqual({
+      expect(wrapper.vm.correlation.data.logStreams).toEqual([]);
+      expect(wrapper.vm.correlation.data.traceStreams[0].filters).toEqual({
         service_name: "checkout",
         status_code: "ERROR",
       });
-      expect(wrapper.vm.hasAnyStreams).toBe(true);
+      expect(wrapper.vm.correlation.hasAnyStreams).toBe(true);
     });
 
     it("should pass matchedSetId/chipDimensions to the metrics TelemetryCorrelationDashboard", async () => {
       (incidentsService.getCorrelatedStreams as any).mockResolvedValue(correlatedStreamsWithSet());
 
-      await wrapper.vm.refreshCorrelation();
+      await wrapper.vm.correlation.refresh();
       // activeTab is the tabs v-model; set it directly since reaching the
       // metrics panel via DOM tab clicks depends on brittle conditional markup.
       wrapper.vm.activeTab = "metrics";
@@ -1564,7 +1588,7 @@ describe("IncidentDetailDrawer.vue", () => {
 
       wrapper.vm.activeTab = "logs";
       await flushPromises();
-      await wrapper.vm.refreshCorrelation();
+      await wrapper.vm.correlation.refresh();
 
       expect(wrapper.find('[data-test="incident-correlation-license-denied"]').exists()).toBe(true);
       expect(wrapper.findComponent({ name: "CorrelatedLogsTable" }).exists()).toBe(false);
@@ -1577,7 +1601,7 @@ describe("IncidentDetailDrawer.vue", () => {
 
     it("loads correlated streams when correlation is enabled", async () => {
       store.state.zoConfig.features = { correlation: "enabled" };
-      (incidentsService.getCorrelatedStreams as any).mockResolvedValue(null);
+      vi.mocked(incidentsService.getCorrelatedStreams).mockResolvedValue(noStreams);
       wrapper = await createWrapper({}, {}, "1");
       await flushPromises();
 
@@ -1622,7 +1646,7 @@ describe("IncidentDetailDrawer.vue", () => {
         "default",
         expect.objectContaining({ id: "1" }),
         expect.any(Function),
-        { triggers, window: wrapper.vm.telemetryTimeRange },
+        { triggers, window: wrapper.vm.correlation.timeRange },
       );
     });
   });
@@ -1687,7 +1711,7 @@ describe("IncidentDetailDrawer.vue", () => {
       });
       wrapper = await createWrapper({}, {}, "1");
       await flushPromises();
-      await wrapper.vm.refreshCorrelation();
+      await wrapper.vm.correlation.refresh();
       wrapper.vm.activeTab = "metrics";
       await nextTick();
       await flushPromises();
@@ -1704,18 +1728,18 @@ describe("IncidentDetailDrawer.vue", () => {
       (incidentsService.get as any).mockResolvedValue({
         data: incidentWithDisplay({ service: row.display_name }),
       });
-      (incidentsService.getCorrelatedStreams as any).mockResolvedValue(null);
+      vi.mocked(incidentsService.getCorrelatedStreams).mockResolvedValue(noStreams);
       fetchSpy = vi
         .spyOn(queryClient, "fetchQuery")
         .mockResolvedValue({ schema: [{ name: "service_name" }] } as never);
       wrapper = await createWrapper({}, {}, "1");
       await flushPromises();
-      await wrapper.vm.refreshCorrelation();
+      await wrapper.vm.correlation.refresh();
       await flushPromises();
 
-      expect(wrapper.vm.correlationData.serviceName).toBe(`dimension-match-${row.service_name}`);
-      expect(wrapper.vm.correlationData.displayServiceName).toBe(row.display_name);
-      expect(wrapper.vm.correlationData.logStreams[0].filters).toEqual({
+      expect(wrapper.vm.correlation.data.serviceName).toBe(`dimension-match-${row.service_name}`);
+      expect(wrapper.vm.correlation.data.displayServiceName).toBe(row.display_name);
+      expect(wrapper.vm.correlation.data.logStreams[0].filters).toEqual({
         service_name: row.service_name,
       });
     });
@@ -1734,7 +1758,7 @@ describe("IncidentDetailDrawer.vue", () => {
           ],
         }),
       });
-      (incidentsService.getCorrelatedStreams as any).mockResolvedValue(null);
+      vi.mocked(incidentsService.getCorrelatedStreams).mockResolvedValue(noStreams);
       (serviceStreamsApi.getSemanticGroups as any).mockResolvedValue({
         data: [{ id: "k8s-namespace", fields: ["namespace", "k8s_ns", "k8s_namespace_name"] }],
       });
@@ -1743,10 +1767,10 @@ describe("IncidentDetailDrawer.vue", () => {
       } as never);
       wrapper = await createWrapper({}, {}, "1");
       await flushPromises();
-      await wrapper.vm.refreshCorrelation();
+      await wrapper.vm.correlation.refresh();
       await flushPromises();
 
-      const [stream] = wrapper.vm.correlationData.logStreams;
+      const [stream] = wrapper.vm.correlation.data.logStreams;
       expect(stream.filters).toEqual({ namespace: "kube-system" });
       expect(stream.filter_aliases).toEqual({ namespace: ["k8s_namespace_name"] });
     });
@@ -1838,8 +1862,8 @@ describe("IncidentDetailDrawer.vue", () => {
       const panel = wrapper.find('[data-test="rca-analysis-container"]');
       expect(panel.find('[data-test="rca-analysis-bar"]').exists()).toBe(true);
       expect(panel.find('[data-test="rca-verdict-card"]').exists()).toBe(true);
-      expect(panel.find('[data-test="rca-thread-column"]').exists()).toBe(true);
-      expect(panel.find('[data-test="rca-thread-live-pill"]').exists()).toBe(true);
+      expect(wrapper.findAll('[data-test="rca-thread-column"]')).toHaveLength(1);
+      expect(wrapper.find('[data-test="rca-thread-live-pill"]').exists()).toBe(true);
       expect(panel.findAll('[role="tab"]')).toHaveLength(0);
       expect(incidentsService.get).toHaveBeenCalledTimes(1);
       expect(panel.find('[data-test="rca-verdict-headline"]').text()).toBe(
@@ -1914,6 +1938,7 @@ describe("IncidentDetailDrawer.vue", () => {
   describe("Phase 5: Ask hand-off and Resume", () => {
     const reportRun = {
       run_id: "run-2",
+      run_number: 1,
       subject_type: "incident" as const,
       trigger: "manual" as const,
       mode: "fresh" as const,
@@ -2176,7 +2201,7 @@ describe("IncidentDetailDrawer.vue", () => {
         triggers: [findingTrigger(5)],
       });
       const body = byTest("incident-trigger-details-body");
-      expect(body.classes()).toEqual(["flex-1", "overflow-auto", "p-3"]);
+      expect(body.classes()).toEqual(["flex-auto", "shrink-0", "overflow-x-auto", "p-3"]);
       expect(body.text()).toBe(
         "AutoObserve opened this incident from a finding. Its details are not available.",
       );
@@ -2193,7 +2218,9 @@ describe("IncidentDetailDrawer.vue", () => {
         triggers: [createAlert({ alert_id: "a1", alert_name: "ops_quiet" })],
       });
       expect(byTest("incident-trigger-details-header").text()).toBe("Alert Details");
-      expect(byTest("incident-trigger-details-body").text()).toBe("No alert details available");
+      expect(byTest("incident-trigger-details-body").text()).toBe(
+        "The rule of this alert can't be shown. The alert was deleted, or you don't have access to it.",
+      );
       expect(byTest("incident-finding-details").exists()).toBe(false);
       wrapper.unmount();
 
@@ -2202,9 +2229,10 @@ describe("IncidentDetailDrawer.vue", () => {
         alerts: [{ id: "a1", name: "ops_quiet" }] as never,
         triggers: [createAlert({ alert_id: "a1", alert_name: "ops_quiet" })],
       });
-      expect(byTest("incident-trigger-details-body").text()).toBe(
-        "Click on a trigger in the table to view details",
-      );
+      // The first firing is selected, so its rule shows without a click.
+      expect(byTest("incident-firing-name").text()).toBe("ops_quiet");
+      expect(byTest("incident-alert-no-rule").exists()).toBe(false);
+      expect(byTest("incident-alert-threshold").exists()).toBe(true);
     });
 
     it("an AutoObserve trigger lists the finding as its labels", async () => {
@@ -2221,16 +2249,23 @@ describe("IncidentDetailDrawer.vue", () => {
           },
         ],
       });
-      const labels = wrapper
-        .findAll("tbody tr")
-        .map((row) =>
-          row
-            .findAll('[data-test="trigger-label-chip"], [data-test="trigger-label-more"]')
-            .map((chip) => chip.text()),
-        );
-      expect(labels).toEqual([
-        ["Finding: Stopped sending data", "Stream name: checkout", "Stream type: Logs"],
-        ["env: prod"],
+      const labelsOf = async (alert: string) => {
+        const row = wrapper.findAll("tbody tr").find((each) => each.text().includes(alert))!;
+        await row.trigger("click");
+        await flushPromises();
+        return byTest("incident-firing-details")
+          .findAllComponents(ODimensionChip)
+          .map((chip) => {
+            const { dimKey, value } = chip.props();
+            expect(chip.text()).toBe(`${dimKey}${value}`);
+            return `${dimKey}: ${value}`;
+          });
+      };
+      expect(await labelsOf("payments latency")).toEqual(["env: prod"]);
+      expect(await labelsOf("stopped sending data")).toEqual([
+        "Finding: Stopped sending data",
+        "Stream name: checkout",
+        "Stream type: Logs",
       ]);
     });
 
@@ -2299,7 +2334,7 @@ describe("IncidentDetailDrawer.vue", () => {
 
     it("an incident with alerts keeps every tab and its correlated Logs", async () => {
       await openOn("overview", { group_values: { service: "api" } });
-      expect(wrapper.vm.shownTabs).toEqual(wrapper.vm.tabOrder);
+      expect(wrapper.vm.shownTabs).toEqual([...DEFAULT_INCIDENT_TABS]);
       expect(wrapper.vm.shownTabs).toEqual(expect.arrayContaining(["logs", "metrics", "traces"]));
       expect(byTest("autoobserve-issue-logs").exists()).toBe(false);
     });
@@ -2314,14 +2349,14 @@ describe("IncidentDetailDrawer.vue", () => {
         history: [rcaRunItem({ run_id: "run-2" })],
       });
     it.each([
-      ["?tab=incidentAnalysis, none succeeded", "incidentAnalysis", null, "incidentAnalysis"],
-      ["?tab=report", "report", null, "report"],
-      ["no tab query and an analysis succeeded", undefined, succeeded, "incidentAnalysis"],
-      ["no tab query and no analysis", undefined, null, "incidentAnalysis"],
-      ["another incident after the Report tab", "report", null, "incidentAnalysis", "2"],
+      ["?tab=incidentAnalysis", "incidentAnalysis", null, "incidentAnalysis", "analysis"],
+      ["?tab=report", "report", null, "incidentAnalysis", "report"],
+      ["no tab query and an analysis succeeded", undefined, succeeded, "overview", "analysis"],
+      ["no tab query and no analysis", undefined, null, "overview", "analysis"],
+      ["another incident after the Report view", "report", null, "overview", "analysis", "2"],
     ])(
       "opens the tab the link asks for, else the first tab: %s",
-      async (_c, tab, rca, expected, next?: string) => {
+      async (_c, tab, rca, expected, view, next?: string) => {
         router.currentRoute.value = {
           ...router.currentRoute.value,
           query: tab ? { tab } : {},
@@ -2342,9 +2377,53 @@ describe("IncidentDetailDrawer.vue", () => {
         }
 
         expect(wrapper.vm.activeTab).toBe(expected);
+        expect(wrapper.vm.analysisView).toBe(view);
         router.currentRoute.value = { ...router.currentRoute.value, query: {} } as any;
       },
     );
+
+    it("keeps the open tab in the address, and follows a link to another tab", async () => {
+      const route = () => router.currentRoute.value;
+      const go = (query: Record<string, string>) =>
+        (router.currentRoute.value = { ...route(), query } as any);
+      const replace = vi.spyOn(router, "replace").mockImplementation((async (to: any) => {
+        go(to.query);
+      }) as any);
+      go({ page: "3" });
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      expect(route().query).toEqual({ page: "3" });
+
+      wrapper.vm.onTabSelected("activity");
+      await flushPromises();
+      expect(route().query).toEqual({ page: "3", tab: "activity" });
+      wrapper.vm.openTab("incidentAnalysis", "report");
+      await flushPromises();
+      expect(route().query.tab).toBe("report");
+      wrapper.vm.onTabSelected("overview");
+      await flushPromises();
+      expect(route().query).toEqual({ page: "3" });
+
+      go({ tab: "alertTriggers" });
+      await flushPromises();
+      expect(wrapper.vm.activeTab).toBe("alertTriggers");
+      go({});
+      replace.mockRestore();
+    });
+
+    it("keeps the Activity filters while the reader looks at another tab", async () => {
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      wrapper.vm.onTabSelected("activity");
+      await flushPromises();
+      const filters = () => wrapper.findComponent({ name: "IncidentActivityFilters" });
+      filters().vm.$emit("update:newestFirst", false);
+      wrapper.vm.onTabSelected("overview");
+      await flushPromises();
+      wrapper.vm.onTabSelected("activity");
+      await flushPromises();
+      expect(filters().props("newestFirst")).toBe(false);
+    });
 
     it("?tab=logs fetches the correlated streams once the incident loads after mount", async () => {
       router.currentRoute.value = { ...router.currentRoute.value, query: { tab: "logs" } } as any;
@@ -2381,22 +2460,122 @@ describe("IncidentDetailDrawer.vue", () => {
     });
   });
 
-  describe("Alert Graph and Report tabs", () => {
-    it("the Report tab shows the analysis panel's report view, and each tab opens the other", async () => {
+  describe("what the tabs get from the page", () => {
+    const openRun = async () => {
+      vi.mocked(incidentsService.get).mockResolvedValue({
+        data: createIncidentWithAlerts({
+          id: "1",
+          rca: rcaSummary({ current_run: rcaRun({ run_id: "run-2" }) }),
+        }),
+      } as never);
       wrapper = await createWrapper({}, {}, "1");
       await flushPromises();
-      wrapper.vm.activeTab = "report";
+    };
+    const tab = async (name: string) => {
+      wrapper.vm.activeTab = name;
+      await flushPromises();
+    };
+    const toggle = () => wrapper.get('[data-test="incident-thread-toggle"]');
+    afterEach(() => localStorage.removeItem("o2-incident-thread-closed"));
+
+    it("streams the run while the thread shows beside any tab, and stops once it is closed", async () => {
+      await openRun();
+      expect(wrapper.find('[data-test="rca-thread-column"]').exists()).toBe(true);
+      const runStream = () => {
+        const { calls } = vi.mocked(incidentsService.openRcaLiveStream).mock;
+        return calls.filter(([, , runId]) => runId === "run-2").at(-1)![3].signal!;
+      };
+      expect(connections.at(-1)?.runId).toBe("run-2");
+      const first = runStream();
+
+      await tab("alertTriggers");
+      expect(runStream()).toBe(first);
+      expect(first.aborted).toBe(false);
+
+      await toggle().trigger("click");
+      await flushPromises();
+      expect(first.aborted).toBe(true);
+      expect(runStream()).toBe(first);
+
+      await tab("incidentAnalysis");
+      expect(runStream()).not.toBe(first);
+      expect(runStream().aborted).toBe(false);
+    });
+
+    it("gives the focus back to the thread button after the column closed itself", async () => {
+      await openRun();
+      const attached = document.body.appendChild(wrapper.element);
+      wrapper.findComponent({ name: "RcaThreadColumn" }).vm.$emit("close");
+      await flushPromises();
+      expect(wrapper.find('[data-test="rca-thread-column"]').exists()).toBe(false);
+      expect(document.activeElement).toBe(toggle().element);
+      attached.remove();
+    });
+
+    it("Overview's analyze again asks for guidance first", async () => {
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      wrapper.findComponent({ name: "IncidentOverviewTab" }).vm.$emit("reanalyze");
+      await nextTick();
+      expect(wrapper.findComponent({ name: "RcaGuidanceDialog" }).props("open")).toBe(true);
+      expect(incidentsService.triggerRca).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["overview", "IncidentOverviewTab", "correlation", "correlation"],
+      ["alertTriggers", "IncidentAlertsTab", "onCall", "onCall"],
+      ["activity", "IncidentActivityTab", "onCall", "onCall"],
+      ["metrics", "IncidentMetricsTab", "analysis", "analysis"],
+    ])("%s has the page's %s %s", async (name, component, prop, source) => {
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      await tab(name);
+      expect(wrapper.findComponent({ name: component }).props(prop)).toEqual(wrapper.vm[source]);
+    });
+
+    it("leads from Overview to the cluster events in Logs, each time it is asked", async () => {
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      for (let visit = 0; visit < 2; visit++) {
+        await tab("overview");
+        wrapper
+          .findComponent({ name: "IncidentOverviewTab" })
+          .vm.$emit("open-tab", "logs", "cluster-events");
+        await flushPromises();
+        const logs = wrapper.findComponent({ name: "IncidentLogsTab" });
+        expect(logs.props("anchor")).toBe("cluster-events");
+      }
+    });
+  });
+
+  describe("Analysis and Report views", () => {
+    it("the Report view shows the analysis panel's report, and each view opens the other", async () => {
+      // Without a run there is no report to show, and the analysis view offers to start one.
+      vi.mocked(incidentsService.get).mockResolvedValue({
+        data: createIncidentWithAlerts({
+          id: "1",
+          rca: rcaSummary({
+            state: "completed",
+            current_run: rcaRun({ state: "completed" }),
+            report_run: rcaRunItem({ run_id: "run-2" }),
+          }),
+        }),
+      } as never);
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      wrapper.vm.openTab("incidentAnalysis", "report");
       await flushPromises();
 
       const panel = wrapper.findComponent({ name: "IncidentRCAAnalysis" });
       expect(panel.props("view")).toBe("report");
       panel.vm.$emit("open-analysis");
       await flushPromises();
-      expect(wrapper.vm.activeTab).toBe("incidentAnalysis");
+      expect(panel.props("view")).toBe("analysis");
 
       wrapper.findComponent({ name: "IncidentRCAAnalysis" }).vm.$emit("open-report");
       await flushPromises();
-      expect(wrapper.vm.activeTab).toBe("report");
+      expect(panel.props("view")).toBe("report");
+      expect(wrapper.vm.activeTab).toBe("incidentAnalysis");
     });
   });
 
@@ -2407,29 +2586,29 @@ describe("IncidentDetailDrawer.vue", () => {
       [
         "drops unknown names and slots missing tabs after their default neighbour",
         ["logs", "gone", "overview"],
-        ["incidentAnalysis", "report", "logs", "metrics", "traces", "overview", "activity"],
+        ["logs", "metrics", "traces", "overview", "incidentAnalysis", "alertTriggers", "activity"],
       ],
       [
-        "slots the Report tab after Incident Analysis in an order saved before it existed",
-        ["overview", "activity", "incidentAnalysis", "serviceGraph"],
+        "drops the Report tab, now a view, from an order saved with it",
         ["overview", "activity", "incidentAnalysis", "report", "serviceGraph"],
+        ["overview", "activity", "incidentAnalysis", "alertTriggers", "serviceGraph"],
       ],
       [
         "keeps the Service map where an order saved with it put it",
-        ["serviceGraph", "overview", "activity", "incidentAnalysis", "report", "alertTriggers"],
-        ["serviceGraph", "overview", "activity", "incidentAnalysis", "report", "alertTriggers"],
+        ["logs", "metrics", "traces", "serviceGraph", "overview", "activity", "incidentAnalysis"],
+        ["logs", "metrics", "traces", "serviceGraph", "overview", "activity", "incidentAnalysis"],
       ],
       [
         "slots the Service map after Activity in an order saved without it",
         ["incidentAnalysis", "report", "overview", "activity", "alertTriggers", "logs"],
-        ["incidentAnalysis", "report", "overview", "activity", "serviceGraph", "alertTriggers"],
+        ["incidentAnalysis", "overview", "activity", "serviceGraph", "alertTriggers", "logs"],
       ],
     ])("migrates a saved tab order: %s", async (_case, saved, expected) => {
       localStorage.setItem("o2_incident_detail_tab_order", JSON.stringify(saved));
       wrapper = await createWrapper({}, {}, "1");
       await flushPromises();
 
-      expect(wrapper.vm.tabOrder.slice(0, expected.length)).toEqual(expected);
+      expect(wrapper.vm.shownTabs.slice(0, expected.length)).toEqual(expected);
     });
 
     it("applies and saves a drag reorder", async () => {
@@ -2438,11 +2617,11 @@ describe("IncidentDetailDrawer.vue", () => {
 
       wrapper.vm.onTabReorder({ from: "traces", to: "overview", before: false });
 
-      expect(wrapper.vm.tabOrder.slice(0, 4).join()).toBe(
-        "incidentAnalysis,report,overview,traces",
+      expect(wrapper.vm.shownTabs.slice(0, 4).join()).toBe(
+        "overview,traces,incidentAnalysis,alertTriggers",
       );
       expect(JSON.parse(localStorage.getItem("o2_incident_detail_tab_order")!)).toEqual(
-        wrapper.vm.tabOrder,
+        wrapper.vm.shownTabs,
       );
     });
   });
@@ -2459,7 +2638,6 @@ describe("IncidentDetailDrawer.vue", () => {
       await wrapper.vm.updateSeverity("P3");
       await flushPromises();
       expect(wrapper.vm.incidentDetails.severity).toBe("P3");
-      expect(wrapper.vm.editableSeverity).toBe("P3");
     });
 
     it("shows info notification when analysis_in_flight=true in response", async () => {
@@ -2497,7 +2675,7 @@ describe("IncidentDetailDrawer.vue", () => {
       await wrapper.vm.updateSeverity("P2");
       await flushPromises();
 
-      expect(wrapper.vm.editableSeverity).toBe("P2");
+      expect(wrapper.vm.incidentDetails.severity).toBe("P2");
       expect(mockConfirm).not.toHaveBeenCalled();
       expect(incidentsService.triggerRca).not.toHaveBeenCalled();
     });
@@ -2645,7 +2823,7 @@ describe("IncidentDetailDrawer.vue", () => {
       await openAnalysis();
       mockToast.mockClear();
 
-      await wrapper.vm.triggerRca();
+      await wrapper.vm.analysis.rca.trigger();
       await flushPromises();
 
       expect(wrapper.find('[data-test="rca-blocked-banner"]').exists()).toBe(true);
@@ -2660,7 +2838,7 @@ describe("IncidentDetailDrawer.vue", () => {
       );
       await openAnalysis();
 
-      await wrapper.vm.triggerRca();
+      await wrapper.vm.analysis.rca.trigger();
       await flushPromises();
 
       expect(wrapper.find('[data-test="rca-contact-btn"]').exists()).toBe(true);
@@ -2676,7 +2854,7 @@ describe("IncidentDetailDrawer.vue", () => {
       mockGetAiUsage.mockRejectedValue(new Error("off"));
       await openAnalysis("true");
 
-      await wrapper.vm.triggerRca();
+      await wrapper.vm.analysis.rca.trigger();
       await flushPromises();
 
       expect(incidentsService.triggerRca).toHaveBeenCalledTimes(1);
@@ -2686,26 +2864,43 @@ describe("IncidentDetailDrawer.vue", () => {
       expect(wrapper.find('[data-test="rca-plans-btn"]').exists()).toBe(true);
     });
 
+    it("a run refused from another tab closes its dialog and shows why", async () => {
+      vi.mocked(incidentsService.triggerRca).mockRejectedValueOnce(exhausted("subscribe"));
+      await openAnalysis();
+      wrapper.vm.openTab("overview");
+      wrapper.vm.openGuidance("look at the pool");
+      await flushPromises();
+      expect(wrapper.find('[data-test="rca-blocked-banner"]').exists()).toBe(false);
+
+      await wrapper.vm.analysis.rca.trigger({ guidance: "look at the pool" });
+      await flushPromises();
+
+      expect(wrapper.vm.guidanceOpen).toBe(false);
+      expect(wrapper.vm.activeTab).toBe("incidentAnalysis");
+      expect(wrapper.find('[data-test="rca-blocked-banner"]').exists()).toBe(true);
+      expect(wrapper.vm.analysis.rca.refusal.retry.guidance).toBe("look at the pool");
+    });
+
     it("the blocked banner clears once a run starts", async () => {
       vi.mocked(incidentsService.triggerRca).mockRejectedValueOnce(exhausted("subscribe"));
       await openAnalysis();
-      await wrapper.vm.triggerRca();
+      await wrapper.vm.analysis.rca.trigger();
       await flushPromises();
-      expect(wrapper.vm.rcaRefusal).not.toBeNull();
+      expect(wrapper.vm.analysis.rca.refusal).not.toBeNull();
 
       wrapper.vm.incidentDetails.rca = rcaSummary({ run_id: "run-9", state: "running" });
       await flushPromises();
 
-      expect(wrapper.vm.rcaRefusal).toBeNull();
+      expect(wrapper.vm.analysis.rca.refusal).toBeNull();
       expect(wrapper.find('[data-test="rca-blocked-banner"]').exists()).toBe(false);
     });
 
     it("the blocked banner does not carry over to another incident", async () => {
       vi.mocked(incidentsService.triggerRca).mockRejectedValueOnce(exhausted("subscribe"));
       await openAnalysis();
-      await wrapper.vm.triggerRca();
+      await wrapper.vm.analysis.rca.trigger();
       await flushPromises();
-      expect(wrapper.vm.rcaRefusal).not.toBeNull();
+      expect(wrapper.vm.analysis.rca.refusal).not.toBeNull();
 
       vi.mocked(incidentsService.get).mockResolvedValueOnce({
         data: createIncidentWithAlerts({ id: "2" }),
@@ -2717,7 +2912,7 @@ describe("IncidentDetailDrawer.vue", () => {
       await flushPromises();
 
       expect(wrapper.vm.incidentDetails.id).toBe("2");
-      expect(wrapper.vm.rcaRefusal).toBeNull();
+      expect(wrapper.vm.analysis.rca.refusal).toBeNull();
     });
 
     it("Cloud shows the Analyze cost from the org's AI usage", async () => {
@@ -3074,7 +3269,7 @@ describe("IncidentDetailDrawer.vue", () => {
       const replace = vi.spyOn(router, "replace").mockResolvedValue(undefined);
       await openIncident(true, { tab: "incidentAnalysis", autoresolve: "new", page: "3" });
 
-      expect(replace.mock.calls).toEqual([[{ query: { page: "3" } }]]);
+      expect(replace.mock.calls).toEqual([[{ query: { page: "3", tab: "incidentAnalysis" } }]]);
       expect(wrapper.vm.activeTab).toBe("incidentAnalysis");
       expect(wrapper.find(COMPOSER).exists()).toBe(true);
 

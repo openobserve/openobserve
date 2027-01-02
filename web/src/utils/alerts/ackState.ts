@@ -15,6 +15,7 @@
 
 import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 import type { ActiveDowntime, AlertGroupRef } from "@/services/downtimes";
+import type { Incident, IncidentResolution } from "@/services/incidents";
 import type {
   AckAlertResponse,
   AlertActionPerson,
@@ -24,6 +25,7 @@ import type {
 import type { ToastOptions } from "@/lib/feedback/Toast/OToast.types";
 import { alertActionErrorOf } from "@/services/alerts";
 import { normalizeKey } from "@/lib/core/Badge/badgeGroups";
+import { SYSTEM_ACTOR } from "@/utils/downtimes/quickMute";
 import { isFiringOutcome } from "./runOutcome";
 
 /** The ack fields a history row carries; absent on every run an ack did not touch. */
@@ -226,6 +228,16 @@ export function incidentStatusToast(
   me: string | undefined,
   t: TranslateFn,
 ): ToastOptions | null {
+  if (status === "resolved")
+    return {
+      variant: "success",
+      message: t("toastMessages.alerts.ack.incidentResolved", { title: raw(title) }),
+    };
+  if (!ack && status === "open")
+    return {
+      variant: "success",
+      message: t("toastMessages.alerts.ack.incidentReopened", { title: raw(title) }),
+    };
   if (!ack) return null;
   if (status === "acknowledged" && "acks" in ack) return incidentAckToast(ack, title, me, t);
   return ack.changed
@@ -234,6 +246,25 @@ export function incidentStatusToast(
         message: t("toastMessages.alerts.ack.incidentUnacked", { title: raw(title) }),
       }
     : notAckedToast(title, t);
+}
+
+/** The warning for a resolve that kept another cause than the one just given; `null` when it is saved. */
+export function causeNotSavedToast(
+  given: IncidentResolution | undefined,
+  saved: Pick<Incident, "resolved_by" | "resolve_cause" | "resolve_note"> | undefined,
+  t: TranslateFn,
+): ToastOptions | null {
+  if (!given || !saved) return null;
+  const note = given.note?.trim() ?? "";
+  if (saved.resolve_cause === given.cause && (saved.resolve_note ?? "") === note) return null;
+  const by = saved.resolved_by;
+  return {
+    variant: "warning",
+    message:
+      by && by !== SYSTEM_ACTOR
+        ? t("alerts.incidents.v8.header.causeNotSavedBy", { who: raw(ackShortName(by)) })
+        : t("alerts.incidents.v8.header.causeNotSaved"),
+  };
 }
 
 /** A refused incident acknowledge or unacknowledge says who can act; anything else is `null`. */

@@ -17,7 +17,7 @@
 
 use sea_orm::entity::prelude::*;
 
-#[derive(Clone, Debug, PartialEq, DeriveEntityModel, Eq)]
+#[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
 #[sea_orm(table_name = "alert_incident_alerts")]
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false, save_as = "bpchar")]
@@ -44,6 +44,8 @@ pub struct Model {
     /// JSON `{"sets": [...], "cut": bool}`: the anchor keys of the evaluation's other rows.
     #[sea_orm(column_type = "Text", nullable)]
     pub row_labels: Option<String>,
+    /// The value that crossed the threshold; NULL when the firing did not say.
+    pub actual_value: Option<f64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -82,6 +84,7 @@ mod tests {
             labels: None,
             severity: None,
             row_labels: None,
+            actual_value: None,
         };
         assert_eq!(m.incident_id, "inc-1");
         assert_eq!(m.alert_id, "alert-1");

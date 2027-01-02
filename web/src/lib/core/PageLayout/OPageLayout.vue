@@ -73,6 +73,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :overflow-first="overflowFirst"
           :title-min-width="titleMinWidth"
           :trail-min-width="trailMinWidth"
+          :trail-in-title="trailInTitle"
+          :wrap-below-xl="wrapBelowXl"
           :trail-below="trailBelow"
           :fold-narrow="foldNarrow"
           :heading-tag="ownHeadingTag"
@@ -262,6 +264,10 @@ const props = withDefaults(
     titleMinWidth?: boolean | "content";
     /** Forwarded to OPageHeader: in a wrapping row the title and its trail keep 24rem. */
     trailMinWidth?: boolean;
+    /** Forwarded to OPageHeader: #title-trail sits on the title's own line, above the subtitle. */
+    trailInTitle?: boolean;
+    /** Forwarded to OPageHeader: the actions take their own line below the xl viewport. */
+    wrapBelowXl?: boolean;
     /** Forwarded to OPageHeader: in a wrapping row the trail takes its own line under the title. */
     trailBelow?: boolean;
     /** Forwarded to OPageHeader: folds #actions-overflow on every narrow page. */
@@ -290,6 +296,8 @@ const props = withDefaults(
     overflowFirst: false,
     titleMinWidth: false,
     trailMinWidth: false,
+    trailInTitle: false,
+    wrapBelowXl: false,
     trailBelow: false,
     foldNarrow: false,
     bleed: false,

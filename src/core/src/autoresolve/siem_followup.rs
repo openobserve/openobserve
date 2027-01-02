@@ -1278,6 +1278,7 @@ mod tests {
                 resolved_at: None,
                 labels: None,
                 severity: None,
+                actual_value: None,
             }
             .into_active_model()
             .insert(&self.db)

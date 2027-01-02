@@ -58,18 +58,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <div class="flex min-w-0 items-center gap-2">
               <OTag type="severity" :value="item.incident.severity" class="shrink-0" />
               <OButton
-                variant="ghost-primary"
-                size="xs"
-                class="min-w-0"
+                variant="link"
+                class="min-w-0 text-xs no-underline! enabled:hover:underline!"
                 :data-test="`incident-map-not-on-graph-open-${item.incident.id}`"
                 @click="emit('open-incident', item.incident)"
               >
                 <OTruncatedText>{{ incidentTitle(t, item.incident) }}</OTruncatedText>
               </OButton>
             </div>
-            <span v-if="item.incident.service" class="text-text-secondary ps-1 text-xs">{{
-              item.incident.service
-            }}</span>
+            <span
+              class="text-text-secondary text-xs wrap-anywhere"
+              :data-test="`incident-map-not-on-graph-age-${item.incident.id}`"
+            >
+              <template v-if="item.incident.service">{{ item.incident.service }} · </template
+              >{{ incidentAge(item.incident.last_alert_at, now * 1000) }}
+            </span>
           </li>
         </ul>
       </section>
@@ -79,11 +82,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed } from "vue";
+import { useNow } from "@/composables/useNow";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+import { incidentAge } from "@/utils/incidents/incidentUnfold";
 import {
   incidentTitle,
   type MapIncident,
@@ -96,6 +101,7 @@ const props = defineProps<{ items: NotOnGraphIncident[] | null }>();
 const emit = defineEmits<{ (e: "open-incident", incident: MapIncident): void }>();
 
 const { t } = useI18nTyped();
+const now = useNow();
 
 const REASONS: readonly NotOnGraphReason[] = ["no_service", "not_in_graph", "not_drawn"];
 const reasonLabels = computed<Record<NotOnGraphReason, I18nText>>(() => ({

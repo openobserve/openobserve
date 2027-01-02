@@ -70,6 +70,8 @@ export interface StreamInfo {
   alerts?: AlertRef[];
   /** Set by the incident page, never the server: the WHERE the stream's alerts count rows by. */
   alert_condition?: string;
+  /** The field values `alert_condition` already asks for. */
+  alert_pinned?: Record<string, string>;
 }
 
 /** An incident alert as the correlate answer describes it. */

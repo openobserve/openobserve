@@ -1040,6 +1040,14 @@ export interface CauseAnalytics {
   causes: CauseCount[];
 }
 
+/** `GET /oncall/analytics/deliveries`: how many pages went out over a window. */
+export interface DeliveryAnalytics {
+  pages: number;
+  delivered: number;
+  /** Pages whose result no channel reported. */
+  not_recorded: number;
+}
+
 /// One row of the cause breakdown, with the most recent example so a row can
 /// be a link rather than just a number.
 export interface CauseCount {

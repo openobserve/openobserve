@@ -15,16 +15,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <section data-test="rca-blind-spots" :aria-labelledby="headingId" class="flex flex-col">
-    <div class="mb-2.5 flex flex-wrap items-baseline gap-2">
-      <h3 :id="headingId" class="text-text-heading m-0 text-base font-bold">
-        {{ t("alerts.incidents.rcaSummary.blindSpots") }}
-      </h3>
+  <RcaSection
+    data-test="rca-blind-spots"
+    :title="t('alerts.incidents.rcaSummary.blindSpots')"
+    :boxed="boxed"
+    icon="visibility-off"
+    tone="warning"
+  >
+    <template #head>
       <span class="text-text-secondary text-xs">{{ blindSpots.length }}</span>
       <span class="text-text-secondary text-xs">
         {{ t("alerts.incidents.rcaSummary.blindSpotsSubtitle") }}
       </span>
-    </div>
+    </template>
 
     <p
       v-if="blindSpots.length === 0"
@@ -111,11 +114,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
       </RcaFoldRow>
     </ul>
-  </section>
+  </RcaSection>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, useId } from "vue";
+import { computed, ref, watch } from "vue";
 import { useRouter, type RouteLocationRaw } from "vue-router";
 import { useStore } from "vuex";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -128,6 +131,7 @@ import { useLicenseLock } from "@/composables/useFeatureLock";
 import { isOrgAdmin } from "@/utils/orgAdmin";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import RcaFoldRow from "./RcaFoldRow.vue";
+import RcaSection from "./RcaSection.vue";
 
 const props = withDefaults(
   defineProps<{
@@ -140,8 +144,10 @@ const props = withDefaults(
     resuming?: boolean;
     /** A trigger is in flight: Resume waits for it. */
     triggering?: boolean;
+    /** The incident page's card, whose rows start open. */
+    boxed?: boolean;
   }>(),
-  { canResume: false, resuming: false, triggering: false },
+  { canResume: false, resuming: false, triggering: false, boxed: false },
 );
 
 defineEmits<{
@@ -151,7 +157,6 @@ defineEmits<{
 
 const { t } = useI18nTyped();
 const router = useRouter();
-const headingId = useId();
 const store = useStore();
 const isAdmin = computed(() => isOrgAdmin(store?.state));
 const featureLocks = {
@@ -165,6 +170,19 @@ const toggle = (id: string) => {
   if (!next.delete(id)) next.add(id);
   opened.value = next;
 };
+
+// Each row opens once, so one the reader closed stays closed while a live run adds more.
+const seen = new Set<string>();
+watch(
+  () => (props.boxed ? props.blindSpots.map((spot) => spot.id) : []),
+  (ids) => {
+    const added = ids.filter((id) => !seen.has(id));
+    if (!added.length) return;
+    added.forEach((id) => seen.add(id));
+    opened.value = new Set([...opened.value, ...added]);
+  },
+  { immediate: true },
+);
 
 const actionLabel = (fix: RcaBlindSpotFix): { label: I18nText; icon: IconName } | null => {
   switch (fix) {

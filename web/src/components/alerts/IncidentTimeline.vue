@@ -99,12 +99,13 @@ import DOMPurify from "dompurify";
 import ActivityTimeline from "@/components/shared/ActivityTimeline.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { getActivityAvatarColor } from "@/utils/activityTimeline";
-import { formatToDateOnly } from "@/utils/date";
+import { formatToDateOnly, formatToReadable } from "@/utils/date";
 import {
   RESPONSE_EVENT_TYPES,
   responseEvent,
   withoutUnranApprovals,
 } from "@/utils/autoresolve/responseText";
+import { analysisRuns, isAnalysisType } from "./incidentDetail/activity/analysisRuns";
 
 interface Props {
   orgId: string;
@@ -253,6 +254,8 @@ const getEventIcon = (event: any): string => {
       return "chat";
     case "ai_analysis_needs_input":
       return "help-outline";
+    case "status_update":
+      return "share";
     default:
       return "circle";
   }
@@ -303,6 +306,8 @@ const getEventBadgeColor = (event: any): string => {
       return "var(--color-orange-500)";
     case "ai_analysis_cancelled":
       return "var(--color-grey-500)";
+    case "status_update":
+      return "var(--color-indigo-500)";
     default:
       return "var(--color-grey-500)";
   }
@@ -350,38 +355,17 @@ const getEventBadgeText = (event: any): string => {
       return t("alerts.incidents.timeline.badgeAiSteered");
     case "ai_analysis_needs_input":
       return t("alerts.incidents.timeline.badgeAiNeedsInput");
+    case "status_update":
+      return t("alerts.incidents.v8.activity.statusUpdate");
     default:
       // An event type the UI does not know yet — echo the server token verbatim.
       return raw(event.type);
   }
 };
 
-const AI_TYPES = [
-  "ai_analysis_begin",
-  "ai_analysis_complete",
-  "ai_analysis_failed",
-  "ai_analysis_cancelled",
-  "ai_analysis_steered",
-  "ai_analysis_needs_input",
-];
 const SEVERITY_TYPES = ["SeverityUpgrade", "SeverityOverride"];
-const RUN_END_TYPES = ["ai_analysis_complete", "ai_analysis_failed", "ai_analysis_cancelled"];
 
-// Each analysis run, from its begin to its end, folds into one row; a step with no open run starts one.
-// A begin while a run is open marks that run replaced: the server ends it without an end event.
-const runs = computed(() => {
-  const keys = new Map<any, string>();
-  const replaced = new Set<string>();
-  let open: string | null = null;
-  for (const event of events.value) {
-    if (!AI_TYPES.includes(event.type)) continue;
-    if (event.type === "ai_analysis_begin" && open !== null) replaced.add(open);
-    if (event.type === "ai_analysis_begin" || open === null) open = `run-${event.timestamp}`;
-    keys.set(event, open);
-    if (RUN_END_TYPES.includes(event.type)) open = null;
-  }
-  return { keys, replaced };
-});
+const runs = computed(() => analysisRuns(events.value));
 
 const getRunKey = (event: any): string | null => runs.value.keys.get(event) ?? null;
 
@@ -421,7 +405,7 @@ const severityLowered = (data: any): boolean => {
 // True only for the fixed investigation badge treatment: a system-authored AI
 // event. A user-cancelled AI event goes through the normal badge instead.
 const isAiLabelled = (event: any): boolean => {
-  return getUserId(event) === "System" && AI_TYPES.includes(event.type);
+  return getUserId(event) === "System" && isAnalysisType(event.type);
 };
 
 // Where the badge sits relative to the inline text, mirroring the previous
@@ -432,7 +416,8 @@ const getEventLayout = (event: any): "no-badge" | "before" | "after" => {
   if (SEVERITY_TYPES.includes(event.type)) return "no-badge";
   const isSystemEvent = getUserId(event) === "System";
   if (!isSystemEvent) return "before";
-  if (isAiLabelled(event) || event.type === "Alert" || event.type === "SplitFrom") return "before";
+  if (isAiLabelled(event) || ["Alert", "SplitFrom", "status_update"].includes(event.type))
+    return "before";
   return "after";
 };
 
@@ -579,6 +564,19 @@ const getInlineEventText = (event: any): string => {
       return data.need
         ? t("alerts.incidents.timeline.analysisNeedsInput", { need: bold(data.need) })
         : t("alerts.incidents.timeline.analysisNeedsInputNoNeed");
+
+    case "status_update": {
+      const next = Number(data?.next_update_at ?? 0);
+      const parts = [
+        esc(data?.message ?? "").replace(/\n/g, "<br>"),
+        next
+          ? t("alerts.incidents.v8.activity.nextUpdate", {
+              time: props.formatTime?.(next) ?? formatToReadable(next),
+            })
+          : "",
+      ];
+      return parts.filter(Boolean).join("<br>");
+    }
 
     default:
       return "";

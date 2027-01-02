@@ -2007,6 +2007,16 @@ pub struct TeamPageStats {
     pub reached_final_rung: i64,
 }
 
+/// How an org's pages were delivered; the rest of `pages` reached nobody.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+pub struct OrgPageDelivery {
+    pub pages: i64,
+    /// Delivered to at least one person on at least one channel.
+    pub delivered: i64,
+    /// Sent before the ledger kept whether a message arrived.
+    pub not_recorded: i64,
+}
+
 /// Five minutes, in micros. §2's "acknowledged quickly" threshold.
 pub const FAST_ACK_MICROS: i64 = 5 * 60 * 1_000_000;
 
@@ -2196,6 +2206,64 @@ async fn delivery_health_in<C: ConnectionTrait>(
         }
     }
     Ok(out)
+}
+
+/// Pages of the whole org opened in `[from, to)`, and how many reached anyone.
+pub async fn org_page_delivery(
+    org_id: &str,
+    from: i64,
+    to: i64,
+) -> Result<OrgPageDelivery, errors::Error> {
+    org_page_delivery_in(get_orm_client_rw().await, org_id, from, to).await
+}
+
+/// [`org_page_delivery`] against a caller-supplied connection.
+async fn org_page_delivery_in<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    from: i64,
+    to: i64,
+) -> Result<OrgPageDelivery, errors::Error> {
+    use sea_orm::{Condition, sea_query::Query};
+
+    let window = || {
+        oncall_responses::Entity::find()
+            .filter(oncall_responses::Column::OrgId.eq(org_id))
+            .filter(oncall_responses::Column::OpenedAt.gte(from))
+            .filter(oncall_responses::Column::OpenedAt.lt(to))
+    };
+    // Tied to the outer page, so each lookup reads one page's events by its index.
+    let has_delivery = |outcome: Condition| {
+        use oncall_response_events::{Column, Entity};
+        Expr::exists(
+            Query::select()
+                .expr(Expr::val(1))
+                .from(Entity)
+                .and_where(
+                    Expr::col((Entity, Column::ResponseId))
+                        .equals((oncall_responses::Entity, oncall_responses::Column::Id)),
+                )
+                .and_where(
+                    Expr::col((Entity, Column::Kind)).eq(ResponseEventKind::Delivery.to_i32()),
+                )
+                .cond_where(outcome)
+                .to_owned(),
+        )
+    };
+    let known = Condition::all().add(oncall_response_events::Column::Delivered.is_not_null());
+    let reached = Condition::all().add(oncall_response_events::Column::Delivered.eq(true));
+    let pages = window().count(conn).await?;
+    let delivered = window().filter(has_delivery(reached)).count(conn).await?;
+    let not_recorded = window()
+        .filter(has_delivery(Condition::all()))
+        .filter(has_delivery(known).not())
+        .count(conn)
+        .await?;
+    Ok(OrgPageDelivery {
+        pages: pages as i64,
+        delivered: delivered as i64,
+        not_recorded: not_recorded as i64,
+    })
 }
 
 /// Pages each person was sent in `[from, to)`, and how many at night; pages, not messages.
@@ -3083,6 +3151,66 @@ mod tests {
         .into_iter()
         .collect();
         assert_eq!(health, expected);
+    }
+
+    #[tokio::test]
+    async fn an_orgs_pages_count_once_as_delivered_failed_or_not_recorded() {
+        use sea_orm::{Database, Schema};
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let backend = db.get_database_backend();
+        let schema = Schema::new(backend);
+        for stmt in [
+            schema.create_table_from_entity(oncall_responses::Entity),
+            schema.create_table_from_entity(oncall_response_events::Entity),
+        ] {
+            db.execute(backend.build(&stmt)).await.unwrap();
+        }
+        // (page, org, opened at, what its deliveries recorded)
+        let pages: [(&str, &str, i64, &[Option<bool>]); 8] = [
+            ("twice", "default", 10, &[Some(true), Some(true), None]),
+            ("late", "default", 10, &[Some(false), Some(true)]),
+            ("failed", "default", 10, &[Some(false), None]),
+            ("nobody", "default", 10, &[]),
+            ("old", "default", 10, &[None, None]),
+            ("before", "default", 9, &[Some(true)]),
+            ("after", "default", 20, &[Some(true)]),
+            ("elsewhere", "other", 10, &[Some(true)]),
+        ];
+        for (id, org, opened_at, deliveries) in pages {
+            let mut row = model();
+            row.id = id.into();
+            row.org_id = org.into();
+            row.opened_at = opened_at;
+            row.team_id = (id != "late").then(|| "team_1".into());
+            oncall_responses::ActiveModel::from(row)
+                .insert(&db)
+                .await
+                .unwrap();
+            for (n, delivered) in deliveries.iter().enumerate() {
+                let mut event = event_model(ResponseEventKind::Delivery);
+                event.id = format!("{id}_{n}");
+                event.response_id = id.into();
+                event.delivered = *delivered;
+                oncall_response_events::ActiveModel::from(event)
+                    .insert(&db)
+                    .await
+                    .unwrap();
+            }
+        }
+        let mut page = event_model(ResponseEventKind::Page);
+        page.response_id = "nobody".into();
+        oncall_response_events::ActiveModel::from(page)
+            .insert(&db)
+            .await
+            .unwrap();
+        let found = org_page_delivery_in(&db, "default", 10, 20).await.unwrap();
+        let expected = OrgPageDelivery {
+            pages: 5,
+            delivered: 2,
+            not_recorded: 1,
+        };
+        assert_eq!(found, expected);
     }
 
     /// A page sent on two channels, or repeated up the ladder, is still one page carried.

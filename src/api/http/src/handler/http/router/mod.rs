@@ -2573,6 +2573,9 @@ fn service_route_table() -> Router {
         // Alerts - incidents must be before alerts to avoid route conflicts
         .route("/v2/{org_id}/alerts/incidents", get(alerts::incidents::list_incidents).post(alerts::incidents::create_incident))
         .route("/v2/{org_id}/alerts/incidents/stats", get(alerts::incidents::get_incident_stats))
+        .route("/v2/{org_id}/alerts/incidents/labels", get(alerts::incidents::list_incident_labels))
+        .route("/v2/{org_id}/alerts/incidents/recurring", get(alerts::incidents::list_recurring_incidents))
+        .route("/v2/{org_id}/alerts/incidents/insights", get(alerts::incidents::get_incident_insights))
         .route("/v2/{org_id}/alerts/incidents/external-alerts/{external_alert_id}/payload", get(alerts::incidents::get_external_alert_payload))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}", get(alerts::incidents::get_incident))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/rca", post(alerts::incidents::trigger_incident_rca).delete(alerts::incidents::cancel_incident_rca))
@@ -2589,6 +2592,7 @@ fn service_route_table() -> Router {
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/unacknowledge", post(alerts::ack::unack_incident))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/events", get(alerts::incidents::get_incident_events))
         .route("/v2/{org_id}/alerts/incidents/{incident_id}/events/comment", post(alerts::incidents::post_incident_comment))
+        .route("/v2/{org_id}/alerts/incidents/{incident_id}/events/status_update", post(alerts::incidents::post_incident_status_update))
         .route("/v2/{org_id}/incidents/integrations", get(alerts::incident_integrations::list_integrations).post(alerts::incident_integrations::create_integration))
         .route("/v2/{org_id}/incidents/integrations/{integration_id}", delete(alerts::incident_integrations::delete_integration).patch(alerts::incident_integrations::update_integration))
         .route("/v2/{org_id}/incidents/integrations/{integration_id}/enable", patch(alerts::incident_integrations::set_integration_enabled))
@@ -3963,6 +3967,10 @@ fn oncall_routes(router: Router) -> Router {
             get(oncall::cause_analytics),
         )
         .route(
+            "/{org_id}/oncall/analytics/deliveries",
+            get(oncall::delivery_analytics),
+        )
+        .route(
             "/{org_id}/oncall/responses/{response_id}/confirm-recovery",
             post(oncall::confirm_recovery),
         )
@@ -5008,7 +5016,11 @@ mod tests {
             ("POST", "/api/default/alerts/deduplication/semantic-groups/preview-diff", 403, "Enterprise feature not available"),
             ("PUT", "/api/default/alerts/deduplication/semantic-groups", 403, "Enterprise feature not available"),
             ("GET", "/api/default/starter_packs/catalog", 403, "Enterprise feature not available"),
+            ("GET", "/api/v2/default/alerts/incidents/labels", 403, "Not Supported"),
+            ("GET", "/api/v2/default/alerts/incidents/recurring", 403, "Not Supported"),
+            ("GET", "/api/v2/default/alerts/incidents/insights", 403, "Not Supported"),
             ("POST", "/api/v2/default/alerts/incidents/i1/events/comment", 403, "Not Supported"),
+            ("POST", "/api/v2/default/alerts/incidents/i1/events/status_update", 403, "Not Supported"),
             ("PATCH", "/api/v2/default/alerts/incidents/i1/update", 403, "Not Supported"),
             ("GET", "/api/v2/default/alerts/incidents/i1/rca/runs", 403, "Not Supported"),
             ("GET", "/api/v2/default/alerts/incidents/i1/rca/runs/r1/thread", 403, "Not Supported"),
@@ -8977,6 +8989,9 @@ mod tests {
             "GET /v2/{org_id}/alerts",
             "GET /v2/{org_id}/alerts/history",
             "GET /v2/{org_id}/alerts/incidents",
+            "GET /v2/{org_id}/alerts/incidents/insights",
+            "GET /v2/{org_id}/alerts/incidents/labels",
+            "GET /v2/{org_id}/alerts/incidents/recurring",
             "GET /v2/{org_id}/alerts/incidents/stats",
             "GET /v2/{org_id}/alerts/incidents/{incident_id}",
             "GET /v2/{org_id}/alerts/incidents/{incident_id}/events",
@@ -9134,6 +9149,9 @@ mod tests {
             "GET /v2/{org_id}/alerts",
             "GET /v2/{org_id}/alerts/history",
             "GET /v2/{org_id}/alerts/incidents",
+            "GET /v2/{org_id}/alerts/incidents/insights",
+            "GET /v2/{org_id}/alerts/incidents/labels",
+            "GET /v2/{org_id}/alerts/incidents/recurring",
             "GET /v2/{org_id}/alerts/incidents/stats",
             "GET /v2/{org_id}/alerts/incidents/{incident_id}",
             "GET /v2/{org_id}/alerts/incidents/{incident_id}/rca/runs",

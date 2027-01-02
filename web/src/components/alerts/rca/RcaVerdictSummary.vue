@@ -33,22 +33,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         }}<OTooltip :content="t('alerts.incidents.rcaLight.openFindingsHint')"
       /></OButton>
 
-      <RcaConfidenceBand :band="card.band" :breakdown="breakdown" />
+      <RcaConfidenceBand :band="card.band" :breakdown="card.confidence ?? null" />
 
       <OButton
-        v-if="unverifiedCount > 0"
+        v-if="unverifiedLabel"
         data-test="rca-verdict-unverified-count"
         variant="ghost-warning"
         size="xs"
         @click="$emit('show-unverified')"
       >
-        {{
-          t(
-            "alerts.incidents.rcaSummary.unverifiedCount",
-            { count: formatCount(unverifiedCount) },
-            unverifiedCount,
-          )
-        }}
+        {{ unverifiedLabel }}
       </OButton>
 
       <span
@@ -65,59 +59,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           {{ pageWord }}
         </RcaPill>
-        <OPopover
+        <RcaPageAdviceInfo
           v-if="pageAdvice.reason"
-          side="bottom"
-          align="start"
-          :aria-label="t('alerts.incidents.rcaLight.whySuggestion')"
-        >
-          <template #trigger>
-            <OButton
-              variant="ghost"
-              size="icon-xs"
-              icon-left="info-outline"
-              data-test="rca-verdict-page-info"
-              :aria-label="t('alerts.incidents.rcaLight.whySuggestion')"
-            />
-          </template>
-          <div
-            data-test="rca-verdict-page-why"
-            class="flex w-96 max-w-[calc(100vw-1.5rem)] flex-col gap-1.5 p-3"
-          >
-            <span class="text-text-heading text-sm font-semibold">
-              {{ t("alerts.incidents.rcaLight.whySuggestionTitle", { action: pageWord }) }}
-            </span>
-            <OText variant="meta">{{ pageAdvice.reason }}</OText>
-          </div>
-        </OPopover>
+          :action="pageWord"
+          :reason="pageAdvice.reason"
+        />
       </span>
       <slot name="aside" />
     </div>
 
-    <div class="flex max-w-225 flex-col items-start gap-0.5">
-      <p
-        ref="headlineEl"
-        data-test="rca-verdict-headline"
-        class="text-text-heading m-0 text-base leading-normal [text-wrap:pretty]"
-        :class="{ 'line-clamp-2': !headlineOpen }"
-      >
-        <RcaInlineText :text="headline" />
-      </p>
-      <OButton
-        v-if="headlineClamped || headlineOpen"
-        data-test="rca-verdict-headline-toggle"
-        variant="ghost-primary"
-        size="xs"
-        :aria-expanded="headlineOpen"
-        @click="headlineOpen = !headlineOpen"
-      >
-        {{
-          headlineOpen
-            ? t("alerts.incidents.rcaLight.showLess")
-            : t("alerts.incidents.rcaLight.showMore")
-        }}
-      </OButton>
-    </div>
+    <RcaVerdictHeadline :text="headline" />
 
     <dl
       data-test="rca-verdict-facts"
@@ -126,53 +77,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div data-test="rca-fact-impact" class="min-w-0">
         <dt class="text-text-secondary flex items-center gap-1 text-xs">
           {{ t("alerts.incidents.rcaSummary.impact") }}
-          <OPopover
-            v-if="impactDetailsShown"
-            side="bottom"
-            align="start"
-            :aria-label="t('alerts.incidents.rcaLight.impactDetails')"
-          >
-            <template #trigger>
-              <OButton
-                variant="ghost"
-                size="icon-xs"
-                icon-left="info-outline"
-                data-test="rca-fact-impact-info"
-                :aria-label="t('alerts.incidents.rcaLight.impactDetails')"
-              />
-            </template>
-            <dl
-              data-test="rca-fact-impact-why"
-              class="text-compact m-0 grid w-96 max-w-[calc(100vw-1.5rem)] grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 p-3"
-            >
-              <template v-if="card.impact?.summary">
-                <dt class="text-text-secondary">{{ t("alerts.incidents.rcaSummary.impact") }}</dt>
-                <dd class="text-text-body m-0">{{ card.impact.summary }}</dd>
-              </template>
-              <template v-if="card.impact?.peak">
-                <dt class="text-text-secondary">{{ t("alerts.incidents.rcaLight.peakLabel") }}</dt>
-                <dd class="text-text-body m-0">{{ card.impact.peak }}</dd>
-              </template>
-              <template v-if="impactWindow">
-                <dt class="text-text-secondary">
-                  {{ t("alerts.incidents.rcaLight.windowLabel") }}
-                </dt>
-                <dd class="text-text-body m-0">{{ impactWindow }}</dd>
-              </template>
-              <template v-if="impact.kind === 'services'">
-                <dt class="text-text-secondary">
-                  {{ t("alerts.incidents.rcaLight.servicesLabel") }}
-                </dt>
-                <dd class="text-text-body m-0">{{ listOf(impact.services) }}</dd>
-              </template>
-              <template v-if="impact.kind === 'customer'">
-                <dt class="text-text-secondary">
-                  {{ t("alerts.incidents.rcaLight.customerImpactLabel") }}
-                </dt>
-                <dd class="text-text-body m-0">{{ impact.full }}</dd>
-              </template>
-            </dl>
-          </OPopover>
+          <RcaImpactInfo v-if="impactDetails.length > 0" :details="impactDetails" />
         </dt>
         <OTruncatedText
           as="dd"
@@ -184,11 +89,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <RcaInlineText :text="impactText" />
         </OTruncatedText>
         <OTruncatedText :lines="3" as="span" class="text-text-secondary text-xs">
-          {{
-            card.impact?.peak
-              ? t("alerts.incidents.rcaLight.peak", { peak: card.impact.peak })
-              : t("alerts.incidents.rcaLight.noPeak")
-          }}
+          {{ peakText }}
         </OTruncatedText>
       </div>
 
@@ -216,12 +117,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <dd
           data-test="rca-fact-value"
           class="m-0 flex items-center gap-1.5 text-sm font-semibold"
-          :class="
-            alertsNow && alertsNow.firing > 0 ? 'text-status-warning-text' : 'text-text-heading'
-          "
+          :class="firingNow ? 'text-status-warning-text' : 'text-text-heading'"
         >
           <span
-            v-if="alertsNow && alertsNow.firing > 0"
+            v-if="firingNow"
             class="bg-status-warning-text size-2 shrink-0 rounded-full"
             aria-hidden="true"
           />
@@ -277,29 +176,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
-import { useIsTruncated } from "@/lib/overlay/Tooltip/useIsTruncated";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import OText from "@/lib/core/Typography/OText.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
-import OPopover from "@/lib/overlay/Popover/OPopover.vue";
-import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import { useI18nTyped, type I18nText } from "@/types/i18n";
 import type { RcaRunSummary } from "@/services/incidents";
-import {
-  RCA_OUTCOME_PILL,
-  rcaHypothesisStatusLabel,
-  type RcaVerdictView,
-} from "@/utils/incidents/rcaSummary";
-import { formatTimestampInTimezone } from "@/utils/date";
-import { timezoneAbbr } from "@/utils/formatters";
-import { incidentLiveWords, unfoldDuration } from "@/utils/incidents/incidentUnfold";
-import { useNowMicros } from "@/composables/downtimes/useNowMicros";
-import { getIntlLocale } from "@/locales";
-import { rcaImpactFact, rcaOpenFindings, type RcaAlertsNow, type RcaFiringScope } from "./rcaLight";
+import type { RcaVerdictView } from "@/utils/incidents/rcaSummary";
+import type { RcaAlertsNow, RcaFiringScope } from "./rcaLight";
 import RcaConfidenceBand from "./RcaConfidenceBand.vue";
+import RcaImpactInfo from "./RcaImpactInfo.vue";
 import RcaInlineText from "./RcaInlineText.vue";
+import RcaPageAdviceInfo from "./RcaPageAdviceInfo.vue";
 import RcaPill from "./RcaPill.vue";
+import RcaVerdictHeadline from "./RcaVerdictHeadline.vue";
+import { useRcaVerdictFacts } from "./useRcaVerdictFacts";
 
 const props = withDefaults(
   defineProps<{
@@ -337,137 +227,25 @@ defineEmits<{
 
 const { t } = useI18nTyped();
 
-const DASH = raw("—");
-
-const card = computed(() => props.summary.card);
-const outcomePill = computed(() => RCA_OUTCOME_PILL[card.value.outcome ?? "inconclusive"]);
-const breakdown = computed(() => card.value.confidence ?? null);
-
-const openFindings = computed(() => rcaOpenFindings(props.summary.hypotheses));
-const openFindingsLabel = computed(() => {
-  const count = openFindings.value.length;
-  const status = rcaHypothesisStatusLabel(openFindings.value[0].status, card.value.outcome);
-  return t("alerts.incidents.rcaLight.openFindings", { count, status }, count);
-});
-
-const unverifiedCount = computed(() => props.summary.unverified.length);
-
-const pageAdvice = computed(() => props.verdictDetails?.pageRecommendation ?? null);
-const pageWord = computed<I18nText>(() => {
-  switch (pageAdvice.value?.action) {
-    case "page":
-      return t("alerts.incidents.rcaLight.pageAction.page");
-    case "suppress":
-      return t("alerts.incidents.rcaLight.pageAction.suppress");
-    default:
-      return t("alerts.incidents.rcaLight.pageAction.downgrade");
-  }
-});
-
-const headline = computed<I18nText>(
-  () =>
-    props.headline ??
-    (card.value.headline
-      ? raw(card.value.headline)
-      : t("alerts.incidents.rcaRun.headline.analyzed")),
-);
-const headlineEl = ref<HTMLElement | null>(null);
-const headlineOpen = ref(false);
-// Re-measured on every resize, so a wider or narrower page shows "Show more" only when it clamps.
-const { isTruncated: headlineClamped, update: remeasureHeadline } = useIsTruncated(headlineEl, {
-  clamp: true,
-});
-const measureHeadline = async () => {
-  await nextTick();
-  remeasureHeadline();
-};
-watch(headline, () => {
-  headlineOpen.value = false;
-  void measureHeadline();
-});
-
-const formatCount = (value: number) => value.toLocaleString(getIntlLocale());
-const listOf = (items: string[]) => new Intl.ListFormat(getIntlLocale()).format(items);
-
-const zone = (us: number) => timezoneAbbr(props.timezone, new Date(us / 1000));
-const clock = (us: number) => formatTimestampInTimezone(us, "HH:mm", props.timezone);
-const day = (us: number) => formatTimestampInTimezone(us, "MMM D", props.timezone);
-
-const impact = computed(() =>
-  rcaImpactFact(props.reportText, card.value.impact, props.verdictDetails?.impactedServices ?? []),
-);
-const impactText = computed<I18nText>(() => {
-  const value = impact.value;
-  if (value.kind === "services") {
-    const locale = getIntlLocale();
-    const more = value.services.length - 2;
-    if (more <= 0) return raw(new Intl.ListFormat(locale).format(value.services));
-    const list = new Intl.ListFormat(locale, { type: "unit", style: "short" }).format(
-      value.services.slice(0, 2),
-    );
-    return t("alerts.incidents.rcaLight.servicesMore", { list, count: formatCount(more) });
-  }
-  if (value.kind === "customer") {
-    return t("alerts.incidents.rcaLight.customerImpact", { text: value.short });
-  }
-  if (value.kind === "summary") return raw(value.short);
-  return t("alerts.incidents.rcaLight.noServiceImpact");
-});
-const impactWindow = computed(() => {
-  const window = card.value.impact?.window;
-  if (!window) return "";
-  return t("alerts.incidents.rcaLight.span", {
-    start: `${day(window.start)}, ${clock(window.start)}`,
-    end: clock(window.end),
-    zone: zone(window.start),
-  });
-});
-const impactDetailsShown = computed(() => !!card.value.impact || impact.value.kind !== "none");
-
-const scopeText = computed<I18nText>(() => {
-  const scope = props.firingScope;
-  if (!scope) return DASH;
-  if (scope.firings === 1) return t("alerts.incidents.rcaLight.firedOnce");
-  return t("alerts.incidents.firingsAlerts", {
-    firings: t(
-      "alerts.incidents.unfold.firings",
-      { count: formatCount(scope.firings) },
-      scope.firings,
-    ),
-    alerts: t("alerts.incidents.unfold.alerts", { count: formatCount(scope.alerts) }, scope.alerts),
-  });
-});
-const scopeSpan = computed<I18nText | null>(() => {
-  const scope = props.firingScope;
-  if (!scope) return null;
-  const sameDay = day(scope.firstAt) === day(scope.lastAt);
-  const at = (us: number) => (sameDay ? clock(us) : `${day(us)}, ${clock(us)}`);
-  if (scope.firings === 1 || scope.firstAt === scope.lastAt) {
-    return t("alerts.incidents.rcaLight.spanOne", {
-      time: at(scope.firstAt),
-      zone: zone(scope.firstAt),
-    });
-  }
-  return t("alerts.incidents.rcaLight.span", {
-    start: at(scope.firstAt),
-    end: at(scope.lastAt),
-    zone: zone(scope.lastAt),
-  });
-});
-
-const nowMicros = useNowMicros();
-const nowText = computed<I18nText>(() => {
-  const live = props.alertsNow;
-  return (live && incidentLiveWords(t, live, getIntlLocale())?.label) || DASH;
-});
-const nowDetail = computed<I18nText | null>(() => {
-  const last = props.alertsNow?.lastFiring;
-  if (last === undefined) return null;
-  return t("alerts.incidents.liveLastFired", {
-    duration: unfoldDuration(t, nowMicros.value - last),
-  });
-});
-
-const actions = computed(() => props.verdictDetails?.proposedActions ?? []);
-const blindSpots = computed(() => props.summary.blind_spots);
+const {
+  card,
+  outcomePill,
+  openFindings,
+  openFindingsLabel,
+  unverifiedLabel,
+  pageAdvice,
+  pageWord,
+  headline,
+  formatCount,
+  impactText,
+  impactDetails,
+  peakText,
+  scopeText,
+  scopeSpan,
+  firingNow,
+  nowText,
+  nowDetail,
+  actions,
+  blindSpots,
+} = useRcaVerdictFacts(props);
 </script>

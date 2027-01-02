@@ -20,6 +20,7 @@ import {
   RCA_BADGE_VARIANT,
   alertRcaRuns,
   isLiveRca,
+  formatRcaDeadline,
   rcaCellModel,
   rcaFollowTarget,
   rcaIncidentNumber,
@@ -509,6 +510,16 @@ describe("rcaCellModel (01 §12.1, RR-42, 03 VE14/VE44)", () => {
     } as Row;
     expect(rcaCellModel(row, { rcaEnabled: true, now: NOW }).detail).toBe(
       gt("alerts.incidents.aiAnalysis.cancelledAfterChecks", { count: 1 }, 1),
+    );
+  });
+
+  it("SG26: a deadline on another day names the day", () => {
+    const at = Date.UTC(2026, 11, 31, 7, 30) * 1000;
+    expect(formatRcaDeadline(at, "UTC", Date.UTC(2026, 11, 31, 1))).toBe("07:30 UTC");
+    expect(formatRcaDeadline(at, "UTC", Date.UTC(2026, 11, 30, 23))).toBe("Dec 31, 07:30 UTC");
+    // Already Dec 31 for this viewer.
+    expect(formatRcaDeadline(at, "Asia/Kolkata", Date.UTC(2026, 11, 30, 23))).toBe(
+      "13:00 GMT+5:30",
     );
   });
 

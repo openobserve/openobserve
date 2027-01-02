@@ -13131,7 +13131,6 @@
         "cancelledByChecks": "Annullata da {user} alle {time} UTC dopo {duration}. {done} di {total} controlli completati; i risultati parziali riportati di seguito non costituiscono un verdetto.",
         "cancelledAtChecks": "Annullata alle {time} UTC dopo {duration}. {done} di {total} controlli completati; i risultati parziali riportati di seguito non costituiscono un verdetto.",
         "loadingReport": "Caricamento report…",
-        "readFullReport": "Leggi il report completo nella scheda Report",
         "reportLoadFailedTitle": "Impossibile caricare il report",
         "reportAfterRunText": "L'agente sta ancora controllando. I suoi passaggi compaiono nel thread di indagine nella scheda Analisi dell'incidente man mano che avvengono.",
         "noReportTitle": "Nessun report per questa esecuzione",

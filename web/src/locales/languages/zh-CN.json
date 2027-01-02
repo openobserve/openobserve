@@ -13131,7 +13131,6 @@
         "cancelledByChecks": "由 {user} 在 {time} UTC 取消，耗时 {duration}。{total} 项检查中已完成 {done} 项；下方部分结果并非最终判定。",
         "cancelledAtChecks": "已在 {time} UTC 取消，耗时 {duration}。{total} 项检查中已完成 {done} 项；下方部分结果并非最终判定。",
         "loadingReport": "正在加载报告…",
-        "readFullReport": "在“报表”标签页中查看完整报表",
         "reportLoadFailedTitle": "无法加载报表",
         "reportAfterRunText": "智能体仍在检查。其步骤会实时显示在“事件分析”标签页的调查线程中。",
         "noReportTitle": "本次运行无报表",

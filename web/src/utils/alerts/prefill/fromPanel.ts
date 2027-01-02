@@ -47,7 +47,7 @@ const UNSUPPORTED_PANEL_TYPES = Object.keys(PANEL_TYPE_LABEL_KEYS);
 export interface PanelQueryShape {
   query?: string;
   customQuery?: boolean;
-  fields?: { stream?: string; y?: { alias?: string; column?: string }[] };
+  fields?: { stream?: string; stream_type?: string; y?: { alias?: string; column?: string }[] };
   config?: { formula?: string; hide?: boolean };
 }
 

@@ -371,3 +371,43 @@ describe("correlated metrics across the Pods and Nodes tabs", () => {
     });
   });
 });
+
+describe("metrics an AI analysis read", () => {
+  const AI = metric("iv_queue_depth");
+  const ALERT = { ...metric("iv_latency"), alerts: [{ id: "a", name: "Latency" }] };
+  // As the incident page mounts it.
+  const incident = { sourceStream: "incidents", sourceType: "incidents", ownFiltersOnly: false };
+  const tagged = () => wrapper!.findAll('[data-test="telemetry-correlation-ai-marker"]');
+  const note = () => wrapper!.find('[data-test="telemetry-correlation-ticked-first"]');
+
+  it("are tagged and ticked with the alert's instead of the usual picks", async () => {
+    render([POD_DEFAULT, AI, ALERT], { ...incident, aiMetrics: [AI.stream_name] });
+    await settle();
+    expect(selected()).toEqual([ALERT.stream_name, AI.stream_name]);
+    expect(tagged()).toHaveLength(1);
+    expect(note().exists()).toBe(true);
+  });
+
+  it("are ticked when the analysis answers late, unless the user picked already", async () => {
+    render([POD_DEFAULT, AI], incident);
+    await settle();
+    expect(selected()).toEqual([POD_DEFAULT.stream_name]);
+    expect(tagged()).toHaveLength(0);
+    await wrapper!.setProps({ aiMetrics: [AI.stream_name] });
+    await settle();
+    expect(selected()).toEqual([AI.stream_name]);
+
+    wrapper!.vm.toggleMetricStream(POD_DEFAULT);
+    await wrapper!.setProps({ aiMetrics: [AI.stream_name, "gone"] });
+    await settle();
+    expect(selected()).toEqual([AI.stream_name, POD_DEFAULT.stream_name]);
+    expect(note().exists()).toBe(false);
+  });
+
+  it("don't replace the usual picks when they have no data", async () => {
+    noData = new Set([AI.stream_name]);
+    render([POD_DEFAULT, AI], { ...incident, aiMetrics: [AI.stream_name] });
+    await settle();
+    expect(selected()).toEqual([POD_DEFAULT.stream_name]);
+  });
+});

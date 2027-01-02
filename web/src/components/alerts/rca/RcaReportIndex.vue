@@ -14,37 +14,42 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- The report at reading width, with a sticky index of its sections beside it. -->
+<!-- The report in its card, with an index of its sections beside it, or above it when narrow. -->
 <template>
-  <div class="flex min-w-0 items-start gap-8">
-    <nav
-      v-if="sections.length > 1"
-      data-test="rca-report-index"
-      :aria-label="t('alerts.incidents.rcaLight.reportSections')"
-      class="sticky top-0 flex w-52 shrink-0 flex-col gap-1 max-lg:hidden"
-    >
-      <span class="text-text-secondary px-2.5 pb-1 text-xs font-semibold">
-        {{ t("alerts.incidents.rcaLight.onThisReport") }}
-      </span>
-      <ol class="m-0 flex list-none flex-col gap-0.5 p-0">
-        <li v-for="(title, idx) in sections" :key="idx">
-          <OButton
-            data-test="rca-report-index-item"
-            :variant="active === idx ? 'ghost-primary' : 'ghost-neutral'"
-            size="sm"
-            block
-            :active="active === idx"
-            class="justify-start text-start whitespace-normal"
-            :aria-current="active === idx ? 'true' : undefined"
-            @click="go(idx)"
-          >
-            {{ title }}
-          </OButton>
-        </li>
-      </ol>
-    </nav>
-    <div ref="contentEl" class="max-w-215 min-w-0 flex-1">
-      <RcaReportContent :html="html" :is-dark-mode="isDarkMode" />
+  <div class="@container min-w-0">
+    <div class="flex flex-col items-stretch gap-4 @3xl:flex-row @3xl:items-start @3xl:gap-5">
+      <nav
+        v-if="sections.length > 1"
+        data-test="rca-report-index"
+        :aria-label="t('alerts.incidents.rcaLight.reportSections')"
+        class="flex shrink-0 flex-col gap-1 @3xl:sticky @3xl:top-0 @3xl:w-52"
+      >
+        <span class="text-text-heading px-2.5 pb-1 text-sm font-semibold">
+          {{ t("alerts.incidents.rcaLight.onThisReport") }}
+        </span>
+        <ol
+          class="m-0 flex list-none flex-row flex-wrap gap-0.5 p-0 @3xl:flex-col @3xl:flex-nowrap"
+        >
+          <li v-for="(title, idx) in sections" :key="idx">
+            <OButton
+              data-test="rca-report-index-item"
+              variant="ghost-neutral"
+              size="sm"
+              class="aria-[current=true]:bg-surface-subtle aria-[current=true]:text-text-heading h-auto! min-h-8.5 justify-start py-1.5 text-start wrap-anywhere whitespace-normal! aria-[current=true]:font-semibold @3xl:w-full"
+              :aria-current="active === idx ? 'true' : undefined"
+              @click="go(idx)"
+            >
+              {{ title }}
+            </OButton>
+          </li>
+        </ol>
+      </nav>
+      <div class="rounded-default border-border-default bg-surface-base min-w-0 flex-1 border p-4">
+        <div v-if="$slots.actions" class="mb-2 flex items-center"><slot name="actions" /></div>
+        <div ref="contentEl" class="max-w-215">
+          <RcaReportContent :html="html" :is-dark-mode="isDarkMode" />
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -95,7 +100,11 @@ const readSections = async () => {
 
 const go = (index: number) => {
   active.value = index;
-  headings[index]?.scrollIntoView({ block: "start", behavior: "smooth" });
+  const heading = headings[index];
+  if (!heading) return;
+  heading.scrollIntoView({ block: "start", behavior: "smooth" });
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
 };
 
 onMounted(readSections);

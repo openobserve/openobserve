@@ -280,6 +280,9 @@ struct ConfigResponse<'a> {
     alert_preview_timerange_minutes: i64,
     incidents_enabled: bool,
     incidents_rca_enabled: bool,
+    /// Minutes without an alert after which an incident closes by itself; absent when none does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    incidents_auto_resolve_minutes: Option<i64>,
     /// Incident analysis can run: incidents, RCA and AI are on and o2-ai has a target.
     rca_enabled: bool,
     downtimes_enabled: bool,
@@ -664,6 +667,13 @@ pub async fn zo_config(
             && o2cfg.incidents.rca_enabled
             && openobserve_core::alerts::incidents::rca_agent_available()
     );
+    let incidents_auto_resolve_minutes = enterprise_value!(
+        None,
+        auto_resolve_minutes(
+            incidents_enabled,
+            o2cfg.incidents.auto_resolve_after_minutes
+        )
+    );
     let rca_enabled = enterprise_value!(
         false,
         rca_enabled_for(
@@ -873,6 +883,7 @@ pub async fn zo_config(
         alert_preview_timerange_minutes: cfg.limit.alert_preview_timerange_minutes,
         incidents_enabled,
         incidents_rca_enabled,
+        incidents_auto_resolve_minutes,
         rca_enabled,
         downtimes_enabled,
         fleet_enabled,
@@ -1010,6 +1021,12 @@ fn rca_enabled_for(
     has_agent_target: bool,
 ) -> bool {
     incidents_enabled && rca_enabled && ai_enabled && has_agent_target
+}
+
+/// The automatic close's wait as the UI states it; none while the close is off.
+#[cfg(any(feature = "enterprise", test))]
+fn auto_resolve_minutes(incidents_enabled: bool, minutes: i64) -> Option<i64> {
+    (incidents_enabled && minutes > 0).then_some(minutes)
 }
 
 /// The search inspector is enterprise-only, so OSS never offers it even to root.
@@ -2714,6 +2731,14 @@ mod tests {
             .filter(|&(incidents, rca, ai, target)| rca_enabled_for(incidents, rca, ai, target))
             .collect();
         assert_eq!(on, vec![(true, true, true, true)]);
+    }
+
+    #[test]
+    fn the_automatic_close_is_served_only_while_it_runs() {
+        assert_eq!(auto_resolve_minutes(true, 60), Some(60));
+        for (enabled, minutes) in [(true, 0), (true, -1), (false, 60)] {
+            assert_eq!(auto_resolve_minutes(enabled, minutes), None, "{minutes}");
+        }
     }
 
     #[test]

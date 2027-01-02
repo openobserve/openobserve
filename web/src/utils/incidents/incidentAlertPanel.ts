@@ -64,6 +64,15 @@ export type IncidentAlertListRow = IncidentAlertRow &
     owner?: string;
   };
 
+interface FiringHit {
+  timestamp: number;
+  actual_value?: number | null;
+  rule_value?: string | null;
+  threshold_value?: number | null;
+  threshold_operator?: string | null;
+  value_is_lower_bound?: boolean | null;
+}
+
 const SYMBOL: Record<Operator, string> = {
   ">": ">",
   ">=": "≥",
@@ -138,6 +147,14 @@ const windowOf = (alert: PanelAlert) => {
   return slo?.kind === "burn_rate" ? (slo.long_window_secs ?? 0) * 1_000_000 : 0;
 };
 
+const ROW_COUNT_TYPES = new Set(["custom", "sql"]);
+
+/** Only a count alert's value is a number of rows; any other kind's is a measurement. */
+export const isRowCount = (alert: PanelAlert) => {
+  const qc = conditionOf(alert);
+  return ROW_COUNT_TYPES.has(qc?.type ?? "custom") && !qc?.aggregation;
+};
+
 /** "alert needs > 10 over 5 min", or "Needs > 10 over 5 min" leading a line; null when unknown. */
 export function alertNeedsWords(
   t: TranslateFn,
@@ -172,4 +189,23 @@ export function alertNeedsWords(
       period: unfoldDuration(t, period),
     },
   );
+}
+
+/** The evaluated number: actual_value, else a PromQL rule's sample; null for none, NaN or ±Inf. */
+function firingValueOf(hit: FiringHit) {
+  if (typeof hit.actual_value === "number") return hit.actual_value;
+  const sample = hit.rule_value?.trim() ? Number(hit.rule_value) : NaN;
+  return Number.isFinite(sample) ? sample : null;
+}
+
+/** The evaluated value, "100+ rows" when the check stopped counting at its row cap; null without one. */
+export function firingValueWords(t: TranslateFn, hit: FiringHit, rows: boolean, locale: string) {
+  const actual = firingValueOf(hit);
+  if (actual === null) return null;
+  const value = actual.toLocaleString(locale);
+  const capped = !!hit.value_is_lower_bound;
+  if (!rows)
+    return { value: capped ? t("alerts.incidents.panel.atLeast", { value }) : raw(value), capped };
+  const key = capped ? "alerts.incidents.panel.rowsAtLeast" : "alerts.incidents.panel.rowCount";
+  return { value: t(key, { value }, actual), capped };
 }

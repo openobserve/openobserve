@@ -16,7 +16,7 @@
 // @vitest-environment jsdom
 
 import { describe, expect, it, vi } from "vitest";
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import OStatStrip from "./OStatStrip.vue";
 import { raw } from "@/types/i18n";
 
@@ -417,6 +417,8 @@ describe("OStatStrip filter chips (selectable)", () => {
       expect.arrayContaining(["bg-badge-primary-soft-bg", "text-badge-primary-soft-text"]),
     );
     expect(chip(w, "Failed").classes()).toContain("border-border-default");
+    const other = chip(mountChips({ quietDefault: false, selectedKey: "active" }), "Total");
+    expect(other.classes()).not.toContain("border-accent");
   });
 
   it("reserves the semibold label width so selecting never shifts the strip", () => {
@@ -943,5 +945,114 @@ describe("OStatStrip multiple", () => {
       .findAllComponents({ name: "OTooltip" })
       .map((tip) => tip.props("content"));
     expect(tips).toEqual(expect.arrayContaining(["Stop showing Alpha", "Also show Beta"]));
+  });
+
+  it("keeps unavailable chips in place, says why, and ignores clicks and Esc", async () => {
+    const w = mount(OStatStrip, {
+      props: {
+        items: [
+          { key: "all", label: raw("All"), value: 3 },
+          { key: "a", label: raw("Alpha"), value: 1 },
+        ],
+        selectable: true,
+        multiple: true,
+        selectedKeys: ["a"],
+        defaultKey: "all",
+        unavailableReason: raw("Not yet"),
+      },
+    });
+    const chip = w.findAll("[aria-pressed]")[1];
+    expect(chip.attributes("aria-disabled")).toBe("true");
+    expect(w.findAllComponents({ name: "OTooltip" }).map((tip) => tip.props("content"))).toContain(
+      "Not yet",
+    );
+    await chip.trigger("click");
+    await w.get('[data-test="o-stat-strip-chips"]').trigger("keydown", { key: "Escape" });
+    expect(w.emitted("select")).toBeUndefined();
+    expect(w.emitted("update:selectedKeys")).toBeUndefined();
+  });
+
+  it("tints each count in its own tone only when asked, never the reset chip or a zero", () => {
+    const badges = (tinted: boolean) =>
+      mount(OStatStrip, {
+        props: {
+          items: [
+            { key: "all", label: raw("All"), value: 3, tone: "primary" },
+            { key: "low", label: raw("Low"), value: 3, tone: "info" },
+            { key: "none", label: raw("None"), value: 0, tone: "info" },
+          ],
+          selectable: true,
+          multiple: true,
+          defaultKey: "all",
+          tinted,
+        },
+      })
+        .findAll('[data-test="o-stat-card-value"]')
+        .map((badge) => badge.classes().includes("bg-icon-chip-info-bg"));
+    expect(badges(true)).toEqual([false, true, false]);
+    expect(badges(false)).toEqual([false, false, false]);
+  });
+});
+
+describe("OStatStrip sharing a toolbar line", () => {
+  const CHIP = 100;
+  const chips = ["all", "a", "b", "c"].map((key) => ({ key, label: raw(key), value: 1 }));
+
+  it("takes its own line while the toolbar is narrow and returns once it is wide again", async () => {
+    let toolbarWidth = 1000;
+    const observers: (() => void)[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: () => void) {
+          observers.push(cb);
+        }
+        observe = vi.fn();
+        disconnect = vi.fn();
+      },
+    );
+    vi.stubGlobal("requestAnimationFrame", (cb: () => void) => {
+      queueMicrotask(cb);
+      return 1;
+    });
+    const toolbar = document.createElement("div");
+    document.body.appendChild(toolbar);
+    Object.defineProperty(toolbar, "clientWidth", { get: () => toolbarWidth });
+    const search = toolbar.appendChild(document.createElement("div"));
+    search.getBoundingClientRect = () => new DOMRect(0, 0, 300, 32);
+
+    const w = mount(OStatStrip, {
+      props: { items: chips, selectable: true, defaultKey: "all", row: false },
+      attachTo: toolbar,
+    });
+    // The mount point sits between the toolbar and the strip, like a page's own wrapper.
+    w.element.parentElement!.style.display = "contents";
+    try {
+      const ownLine = () => w.get('[data-test="o-stat-strip"]').classes().includes("basis-full");
+      const box = w.get('[data-test="o-stat-strip-chips"]').element;
+      // The box fills its line, so its scrollWidth is the line's width once the strip has its own.
+      Object.defineProperty(box, "scrollWidth", {
+        get: () => (ownLine() ? toolbarWidth : chips.length * CHIP),
+      });
+      Array.from(box.children).forEach((chip, i) => {
+        chip.getBoundingClientRect = () => new DOMRect(i * CHIP, 0, CHIP, 32);
+      });
+      const resizeTo = async (width: number) => {
+        toolbarWidth = width;
+        observers.forEach((notify) => notify());
+        await flushPromises();
+      };
+
+      await resizeTo(1000);
+      expect(ownLine()).toBe(false);
+      await resizeTo(600);
+      expect(ownLine()).toBe(true);
+      await resizeTo(1000);
+      expect(ownLine()).toBe(false);
+    } finally {
+      w.unmount();
+      toolbar.remove();
+      vi.unstubAllGlobals();
+    }
   });
 });

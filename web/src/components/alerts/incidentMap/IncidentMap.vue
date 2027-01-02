@@ -20,6 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-test="incident-map"
   >
     <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-2 max-lg:min-h-[70vh]">
+      <IncidentMapGuide v-if="!subject && overlay" :count="windowCount" />
       <div v-if="notices.length" class="flex flex-wrap gap-2">
         <OInlineNotice
           v-for="notice in notices"
@@ -66,31 +67,48 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OEmptyState
               preset="no-service-graph"
               size="hero"
-              hide-action
+              :hide-action="!subject || !!unplaced"
               :title="emptyCopy.title"
               :description="emptyCopy.description"
+              :action-label="subject ? t('alerts.incidents.v8.map.setUpTraces') : undefined"
+              action-id="set-up-traces"
               data-test="incident-map-empty"
+              @action="openTraceSetup"
             />
           </template>
         </ServiceGraph>
       </div>
     </div>
-    <IncidentMapNotOnGraph
+    <div
       v-if="!subject"
-      class="w-72 shrink-0 max-lg:max-h-[40vh] max-lg:w-auto"
-      :items="overlay?.not_on_graph ?? null"
-      @open-incident="openIncident"
-    />
+      class="flex min-h-0 w-72 shrink-0 flex-col gap-3 max-lg:w-auto"
+      data-test="incident-map-aside"
+    >
+      <IncidentMapOnGraph
+        class="shrink-0 max-lg:max-h-[40vh] lg:max-h-3/5"
+        :items="overlay?.incidents ?? null"
+        :is-shown="selection.isShown"
+        @select="selection.select"
+      />
+      <IncidentMapNotOnGraph
+        class="w-72 max-lg:max-h-[40vh] max-lg:w-auto lg:flex-1"
+        :items="overlay?.not_on_graph ?? null"
+        @open-incident="openIncident"
+      />
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, ref, shallowRef } from "vue";
+import { computed, defineAsyncComponent, nextTick, ref, shallowRef, watch } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
+import IncidentMapGuide from "./IncidentMapGuide.vue";
 import IncidentMapNotOnGraph from "./IncidentMapNotOnGraph.vue";
+import IncidentMapOnGraph from "./IncidentMapOnGraph.vue";
 import { useMapIncidentNav } from "./useMapIncidentNav";
+import { useMapSelection } from "./useMapSelection";
 import {
   focusTarget,
   placedFocus,
@@ -117,7 +135,7 @@ const NO_SERVICES: string[] = [];
 const ServiceGraph = defineAsyncComponent(() => import("@/plugins/traces/ServiceGraph.vue"));
 
 const { t } = useI18nTyped();
-const { openIncident } = useMapIncidentNav();
+const { openIncident, openTraceSetup } = useMapIncidentNav();
 
 const graphRef = ref<{ refresh?: () => Promise<void> } | null>(null);
 const overlay = shallowRef<IncidentOverlay | null>(null);
@@ -144,10 +162,20 @@ const onLoadFailed = (status?: number) => {
   forbidden.value = status === 403;
 };
 
-const focusNode = computed(() => {
+const selection = useMapSelection(() => focusNode.value);
+// A new link names a new incident, which an earlier pick from the list must not hide.
+watch(() => props.focusIncidentId, selection.reset);
+
+const focusNode = computed((): string | null => {
   if (props.subject) return focusTarget(overlay.value, props.subject.incident);
+  if (selection.picked.value) return selection.picked.value;
   const placed = overlay.value?.incidents.find((i) => i.id === props.focusIncidentId);
   return placed ? placedFocus(placed) : null;
+});
+
+const windowCount = computed(() => {
+  const read = overlay.value;
+  return read ? read.incidents.length + read.not_on_graph.length + read.more : 0;
 });
 
 // The Service map tab shows the reason an incident is not drawn instead of a graph.
@@ -169,9 +197,12 @@ const unplacedText = computed(() => {
 // A window whose incidents are all listed beside the map, with none drawn, is not an empty window.
 const emptyCopy = computed(() => {
   if (props.subject) {
+    const { service } = props.subject.incident;
     return {
       title: t("alerts.incidents.map.emptyTabTitle"),
-      description: t("alerts.incidents.map.emptyTabDescription"),
+      description: service
+        ? t("alerts.incidents.v8.map.emptyService", { service: raw(service) })
+        : t("alerts.incidents.v8.map.emptyNoService"),
     };
   }
   return overlay.value?.not_on_graph.length

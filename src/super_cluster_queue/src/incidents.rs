@@ -22,6 +22,7 @@
 //!
 //! Idempotency: Checks for existing incidents before creation to prevent duplicates.
 
+use config::meta::alerts::incidents::Resolution;
 use infra::{
     errors::Result,
     table::{alert_incident_links, alert_incidents},
@@ -120,11 +121,19 @@ pub(crate) async fn process_msg(msg: IncidentMessage) -> Result<()> {
             org_id,
             incident_id,
             status,
+            close,
         } => {
             log::debug!(
                 "[SUPER_CLUSTER:incidents] Update status org={org_id} id={incident_id} status={status}"
             );
-            alert_incidents::update_status(&org_id, &incident_id, &status).await?;
+            match close {
+                Some(close) => {
+                    apply_close(&org_id, &incident_id, &status, &close).await?;
+                }
+                None => {
+                    alert_incidents::update_status(&org_id, &incident_id, &status).await?;
+                }
+            }
         }
         IncidentMessage::AddAlert {
             org_id,
@@ -182,6 +191,28 @@ pub(crate) async fn process_msg(msg: IncidentMessage) -> Result<()> {
                     .await?;
                 alert_incidents::resolve_if_recovered(&org_id, &moved, false).await?;
             }
+        }
+    }
+    Ok(())
+}
+
+/// Applies a close with who made it and why; a cause sent later joins the close already here.
+async fn apply_close(
+    org_id: &str,
+    incident_id: &str,
+    status: &str,
+    close: &Resolution,
+) -> Result<()> {
+    let held = alert_incidents::get(org_id, incident_id).await?;
+    let resolved_at = held
+        .filter(|incident| incident.status == "resolved")
+        .and_then(|incident| incident.resolved_at);
+    match resolved_at {
+        Some(at) => {
+            alert_incidents::resolution::record_resolution(org_id, incident_id, at, close).await?;
+        }
+        None => {
+            alert_incidents::update_status_by(org_id, incident_id, status, close).await?;
         }
     }
     Ok(())
@@ -307,6 +338,44 @@ mod tests {
             (held.severity.as_str(), held.title.as_deref()),
             ("P1", Some("Brute force"))
         );
+    }
+
+    #[tokio::test]
+    async fn a_remote_close_keeps_who_closed_it_and_a_cause_given_later() {
+        use config::meta::{alerts::incidents::SYSTEM_USER_EMAIL, oncall::ResolutionCause};
+
+        meta_store().await;
+        let org = format!("close_{}", config::ider::ksuid());
+        let id = incident_with_a_later_firing(&org).await;
+        let send = |close: Option<Resolution>| {
+            process_msg(IncidentMessage::UpdateStatus {
+                org_id: org.clone(),
+                incident_id: id.clone(),
+                status: "resolved".to_string(),
+                close,
+            })
+        };
+        let by = |by: &str, cause| Resolution {
+            by: by.to_string(),
+            cause,
+            note: None,
+        };
+        let held = || async { alert_incidents::get(&org, &id).await.unwrap().unwrap() };
+
+        send(Some(by(SYSTEM_USER_EMAIL, None))).await.unwrap();
+        let closed = held().await;
+        assert_eq!(closed.resolved_by.as_deref(), Some(SYSTEM_USER_EMAIL));
+
+        let cause = Some(ResolutionCause::NoisyThreshold);
+        send(Some(by("ana@example.com", cause))).await.unwrap();
+        let explained = held().await;
+        assert_eq!(explained.resolved_by.as_deref(), Some("ana@example.com"));
+        assert_eq!(explained.resolve_cause.as_deref(), Some("noisy_threshold"));
+        assert_eq!(explained.resolved_at, closed.resolved_at);
+
+        // An older node sends no closer.
+        send(None).await.unwrap();
+        assert_eq!(held().await.status, "resolved");
     }
 
     #[tokio::test]

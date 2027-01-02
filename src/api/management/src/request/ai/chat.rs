@@ -6834,6 +6834,10 @@ mod tests {
             verdict: None,
             resolved_by: None,
             triaged_at: None,
+            resolve_cause: None,
+            resolve_note: None,
+            opening_alert_id: None,
+            repeat_key: None,
         };
         alert_incidents::Entity::insert(alert_incidents::ActiveModel::from(row).reset_all())
             .exec(conn)

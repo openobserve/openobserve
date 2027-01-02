@@ -33,6 +33,7 @@
           "detail": null,
           "deadline_at": null,
           "cancelled_by": null,
+          "headline": null,
           "previous": null
         },
         "not_run_reason": null
@@ -69,6 +70,7 @@
           "detail": "agent unreachable",
           "deadline_at": null,
           "cancelled_by": null,
+          "headline": null,
           "previous": null
         },
         "not_run_reason": null
@@ -105,6 +107,7 @@
           "detail": null,
           "deadline_at": null,
           "cancelled_by": null,
+          "headline": null,
           "previous": null
         },
         "not_run_reason": null

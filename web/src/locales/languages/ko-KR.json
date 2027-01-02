@@ -13131,7 +13131,6 @@
         "cancelledByChecks": "{user}님이 {duration} 후 {time} UTC에 취소했습니다. {total}개 검사 중 {done}개가 완료되었으며, 아래의 부분 결과는 판정이 아닙니다.",
         "cancelledAtChecks": "{duration} 후 {time} UTC에 취소되었습니다. {total}개 검사 중 {done}개가 완료되었으며, 아래의 부분 결과는 판정이 아닙니다.",
         "loadingReport": "보고서 로드 중…",
-        "readFullReport": "보고서 탭에서 전체 보고서 읽기",
         "reportLoadFailedTitle": "보고서를 불러올 수 없습니다",
         "reportAfterRunText": "에이전트가 아직 확인 중입니다. 단계는 진행되는 대로 인시던트 분석 탭의 조사 스레드에 표시됩니다.",
         "noReportTitle": "이 실행에 대한 보고서 없음",

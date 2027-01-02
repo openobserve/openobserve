@@ -162,22 +162,24 @@ export function useIncidentRca(
   const verdicts = shallowRef<Record<string, RcaVerdictView | null>>({});
   // Runs whose report read failed; Retry clears the run before reading it again.
   const failedRunIds = ref<string[]>([]);
-  const reportFailed = computed(
-    () => !!displayedRunId.value && failedRunIds.value.includes(displayedRunId.value),
-  );
-  // Loading until the displayed run's report arrives, so nothing reads as "no report" before it.
-  const reportLoading = computed(() => {
-    const id = displayedRunId.value;
-    return !!id && !(id in reports.value) && !reportFailed.value;
-  });
+  const readFailed = (id: string | null) => !!id && failedRunIds.value.includes(id);
+  // Loading until the run's report arrives, so nothing reads as "no report" before it.
+  const readPending = (id: string | null) => !!id && !(id in reports.value) && !readFailed(id);
+  const verdictOf = (id: string | null) => (id ? (verdicts.value[id] ?? null) : null);
+
+  const reportFailed = computed(() => readFailed(displayedRunId.value));
+  const reportLoading = computed(() => readPending(displayedRunId.value));
   const reportText = computed(() => {
     const id = displayedRunId.value;
     return id ? (reports.value[id] ?? "") : "";
   });
-  const reportVerdict = computed(() => {
-    const id = displayedRunId.value;
-    return id ? (verdicts.value[id] ?? null) : null;
-  });
+  const reportVerdict = computed(() => verdictOf(displayedRunId.value));
+
+  /** The newest completed run's answer, whichever run is picked to read. */
+  const latestReportId = computed(() => reportRun.value?.run_id ?? null);
+  const latestVerdict = computed(() => verdictOf(latestReportId.value));
+  const latestReportLoading = computed(() => readPending(latestReportId.value));
+  const latestReportFailed = computed(() => readFailed(latestReportId.value));
 
   const triggering = ref(false);
   const resuming = ref(false);
@@ -208,18 +210,21 @@ export function useIncidentRca(
     }
   };
 
-  /** Reads the displayed run's report again after a failed read. */
-  const retryReport = () => {
-    const runId = displayedRunId.value;
+  const readAgain = (runId: string | null) => {
     if (!runId) return;
     failedRunIds.value = failedRunIds.value.filter((id) => id !== runId);
     void loadReport(runId);
   };
+  /** Reads the displayed run's report again after a failed read. */
+  const retryReport = () => readAgain(displayedRunId.value);
+  const retryLatestReport = () => readAgain(latestReportId.value);
 
   watch(
-    displayedRunId,
-    (runId) => {
-      if (runId) void loadReport(runId);
+    [displayedRunId, latestReportId],
+    ([shown, latest], previous) => {
+      if (shown && shown !== previous[0]) void loadReport(shown);
+      // A run that completes while an older one is pinned still has to be read.
+      if (latest && latest !== shown && latest !== previous[1]) void loadReport(latest);
     },
     { immediate: true },
   );
@@ -250,6 +255,18 @@ export function useIncidentRca(
 
   // Ignore older detail reads that finish after a newer one.
   let reloadGeneration = 0;
+
+  // Only a run watched while it was live is news; one opened after it ended is not.
+  watch(
+    () => ({ run: summary.value?.run_id, state: state.value }),
+    (now, before) => {
+      if (!now.run || now.run !== before.run || !isLiveRca(before)) return;
+      if (now.state === "completed")
+        toast({ variant: "success", message: t("alerts.incidents.rcaFinished") });
+      else if (now.state === "failed")
+        toast({ variant: "error", message: t("alerts.incidents.rcaFailed") });
+    },
+  );
 
   /** Re-read the incident detail and take its `rca`. */
   const reload = async () => {
@@ -477,6 +494,14 @@ export function useIncidentRca(
       if (result.status === "started") {
         invalidateList(org);
         await reload();
+        if (!isCurrentIncident(org, incidentId)) return;
+        const number = history.value.find((run) => run.run_id === result.data.run_id)?.run_number;
+        toast({
+          variant: "success",
+          message: number
+            ? t("alerts.incidents.rcaRunStarted", { number })
+            : t("alerts.incidents.rcaStarted"),
+        });
       }
     } catch (error) {
       // A launch failure ends the run as failed on the server; an error here means no run started.
@@ -602,6 +627,10 @@ export function useIncidentRca(
     reportLoading,
     reportFailed,
     retryReport,
+    latestVerdict,
+    latestReportLoading,
+    latestReportFailed,
+    retryLatestReport,
     triggering,
     cancelling,
     resuming,

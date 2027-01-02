@@ -27,6 +27,7 @@ POST /api/v2/{org_id}/ai/toolsets/evaluate | internal decision o2-ai asks for be
 GET /api/v2/{org_id}/alerts/charts/render | signed image URL embedded in notifications, not an API
 GET /api/v2/{org_id}/alerts/incidents/{incident_id}/events | MCP-only tool (openapi::mcp_spec), kept out of the public spec
 POST /api/v2/{org_id}/alerts/incidents/{incident_id}/events/comment | timeline and comments of the incident detail page, not a public API
+POST /api/v2/{org_id}/alerts/incidents/{incident_id}/events/status_update | timeline and comments of the incident detail page, not a public API
 DELETE /api/v2/{org_id}/alerts/incidents/{incident_id}/rca | incident RCA run control and live view of the incident page, not a public API
 POST /api/v2/{org_id}/alerts/incidents/{incident_id}/rca | incident RCA run control and live view of the incident page, not a public API
 GET /api/v2/{org_id}/alerts/incidents/{incident_id}/rca/live_stream | incident RCA run control and live view of the incident page, not a public API

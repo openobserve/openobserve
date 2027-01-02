@@ -23,7 +23,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import OButton from "@/lib/core/Button/OButton.vue";
-import { useI18nTyped } from "@/types/i18n";
+import { useI18nTyped, type I18nText } from "@/types/i18n";
 import OStatCard from "./OStatCard.vue";
 import type { StatItem } from "./OStatStrip.types";
 import { useInlineFit } from "./useInlineFit";
@@ -74,6 +74,10 @@ const props = withDefaults(
     hideValues?: boolean;
     /** Shorter, tighter chips, for a strip inside a dialog or popover. */
     dense?: boolean;
+    /** Count badges take each item's own tone, for values whose colour is their identity (severities). */
+    tinted?: boolean;
+    /** Why the chips cannot be used now. They stay in place, dimmed, and say this instead of filtering. */
+    unavailableReason?: I18nText;
   }>(),
   {
     items: () => [],
@@ -93,6 +97,7 @@ const props = withDefaults(
     roving: false,
     hideValues: false,
     dense: false,
+    tinted: false,
   },
 );
 
@@ -151,7 +156,17 @@ const flat = computed(
 const rootRef = ref<HTMLElement | null>(null);
 const scrollRef = ref<HTMLElement | null>(null);
 
-// What the strip needs to show every chip: the scroll box's padding only makes room for focus rings.
+// Measured from the chips themselves: the scroll box stretches on a line of its own, so its scrollWidth
+// would report the whole line and the strip could never move back beside the search.
+const chipsWidth = () => {
+  const chips = scrollRef.value?.children;
+  if (!chips?.length) return 0;
+  const first = chips[0].getBoundingClientRect();
+  const last = chips[chips.length - 1].getBoundingClientRect();
+  return Math.max(first.right, last.right) - Math.min(first.left, last.left);
+};
+
+// What the strip needs to show every chip.
 const naturalWidth = () => {
   const root = rootRef.value;
   if (!root) return 0;
@@ -161,8 +176,7 @@ const naturalWidth = () => {
     ? divider.getBoundingClientRect().width +
       (parseFloat(getComputedStyle(divider).marginInlineEnd) || 0)
     : 0;
-  const chips = scrollRef.value ? scrollRef.value.scrollWidth - 8 : 0;
-  return (kpis?.scrollWidth ?? 0) + dividerWidth + Math.max(chips, 0);
+  return (kpis?.scrollWidth ?? 0) + dividerWidth + chipsWidth();
 };
 
 const inlineChips = computed(() => !isRow.value && chipStrip.value);
@@ -192,7 +206,7 @@ const isPressed = (item: StatItem) => {
 };
 
 const canClear = computed(() => {
-  if (!chipMode.value) return false;
+  if (!chipMode.value || props.unavailableReason) return false;
   if (props.multiple) return pickedKeys.value.length > 0;
   return activeKey.value != null && activeKey.value !== props.defaultKey;
 });
@@ -285,6 +299,7 @@ const chipHint = (item: StatItem) => {
 };
 
 const onChipClick = (item: StatItem) => {
+  if (props.unavailableReason) return;
   emit("select", item.key);
   if (!props.multiple) return;
   if (item.key === props.defaultKey) emit("update:selectedKeys", []);
@@ -420,11 +435,13 @@ const clear = () => {
           :loading="showSkeleton"
           :compact-value="item.compactValue ?? compactValues"
           :selected="isPressed(item)"
-          :quiet="quietDefault && item.key === defaultKey"
+          :quiet="item.key === defaultKey && (quietDefault || !isPressed(item))"
           :hint="chipHint(item)"
           :description="item.description"
           :hide-value="hideValues"
           :dense="dense"
+          :tinted="tinted"
+          :unavailable-reason="unavailableReason"
           :clearable="item.clearable"
           :tabindex="chipTabindex(item)"
           :data-test="item.dataTest"

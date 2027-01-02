@@ -17,10 +17,15 @@
 //!
 //! Provides CRUD operations for incidents and incident-alert associations.
 
+pub mod insights;
+pub mod list;
+pub mod repeat;
+pub mod resolution;
+
 use std::collections::{HashMap, HashSet};
 
 use config::meta::alerts::{
-    incidents::{IncidentAlertGroup, RowLabels},
+    incidents::{IncidentAlertGroup, RowLabels, SYSTEM_USER_EMAIL},
     rca_runs::{V1_PREVIOUS_REPORTS_KEY, V1_REPORT_KEY},
 };
 use futures_util::StreamExt;
@@ -351,7 +356,7 @@ pub struct FirstAlert<'a> {
 }
 
 /// What moving an alert out of an incident did.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MemberRemoval {
     /// The alert's latest firing, as it now sits in `moved_to`.
     pub latest: alert_incident_alerts::Model,
@@ -682,6 +687,10 @@ fn new_incident(
         verdict: Set(None),
         resolved_by: Set(None),
         triaged_at: Set(None),
+        resolve_cause: Set(None),
+        resolve_note: Set(None),
+        opening_alert_id: Set(None),
+        repeat_key: Set(None),
     }
 }
 
@@ -772,6 +781,7 @@ async fn link_firing<C: ConnectionTrait>(
             labels: Set(alert.labels.map(str::to_string)),
             severity: Set(alert.severity.map(str::to_string)),
             row_labels: Set(alert.row_labels.map(str::to_string)),
+            actual_value: Set(None),
         }
         .insert(txn)
         .await
@@ -806,7 +816,14 @@ async fn link_firing<C: ConnectionTrait>(
             .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?,
         },
     };
+    let opens =
+        incident.alert_count == 0 && incident.repeat_key.is_none() && !incident.security_case;
+    let opener =
+        opens.then(|| repeat::Opener::of(alert.alert_id, &incident.group_values, alert.labels));
     let mut active: alert_incidents::ActiveModel = incident.into();
+    if let Some(opener) = opener {
+        opener.mark(&mut active);
+    }
     if !already_linked {
         active.alert_count = Set(active.alert_count.unwrap() + 1);
     }
@@ -1587,6 +1604,7 @@ pub async fn create_with_first_alert_with(
     alert: &FirstAlert<'_>,
 ) -> Result<Opening, errors::Error> {
     let db_err = |e: sea_orm::DbErr| Error::DbError(DbError::SeaORMError(e.to_string()));
+    let opener = repeat::Opener::of(alert.alert_id, &group_values, alert.labels);
     let mut row = new_incident(
         org_id,
         severity,
@@ -1601,6 +1619,7 @@ pub async fn create_with_first_alert_with(
         row.id = Set(id.to_string());
     }
     row.alert_count = Set(1);
+    opener.mark(&mut row);
     let incident = row.clone().try_into_model().map_err(db_err)?;
     let txn = db.begin().await.map_err(db_err)?;
     if id.is_some()
@@ -1636,6 +1655,7 @@ pub async fn create_with_first_alert_with(
         labels: Set(alert.labels.map(str::to_string)),
         severity: Set(alert.severity.map(str::to_string)),
         row_labels: Set(alert.row_labels.map(str::to_string)),
+        actual_value: Set(None),
     }
     .insert(&txn)
     .await
@@ -1710,6 +1730,41 @@ pub async fn add_placed_alert_to_incident(
     let linked = link_firing(&txn, incident_id, alert, alert_fired_at, None).await?;
     txn.commit().await.map_err(db_err)?;
     Ok(linked)
+}
+
+/// Stores the value that fired a linked firing; false when it is not linked or not a number.
+pub async fn set_firing_value(
+    incident_id: &str,
+    alert_id: &str,
+    alert_fired_at: i64,
+    value: f64,
+) -> Result<bool, errors::Error> {
+    let conn = get_orm_client_rw().await;
+    set_firing_value_with(conn, incident_id, alert_id, alert_fired_at, value).await
+}
+
+/// [`set_firing_value`] on a given connection.
+pub async fn set_firing_value_with<C: ConnectionTrait>(
+    conn: &C,
+    incident_id: &str,
+    alert_id: &str,
+    alert_fired_at: i64,
+    value: f64,
+) -> Result<bool, errors::Error> {
+    if !value.is_finite() {
+        return Ok(false);
+    }
+    let stored = alert_incident_alerts::Entity::update_many()
+        .col_expr(
+            alert_incident_alerts::Column::ActualValue,
+            Expr::value(value),
+        )
+        .filter(alert_incident_alerts::Column::IncidentId.eq(incident_id))
+        .filter(alert_incident_alerts::Column::AlertId.eq(alert_id))
+        .filter(alert_incident_alerts::Column::AlertFiredAt.eq(alert_fired_at))
+        .exec(conn)
+        .await?;
+    Ok(stored.rows_affected > 0)
 }
 
 /// Whether `e` is the refusal of a firing whose incident was resolved before it joined.
@@ -1998,6 +2053,7 @@ pub async fn resolve_if_recovered_with(
     let mut active: alert_incidents::ActiveModel = before.clone().into();
     active.status = Set("resolved".to_string());
     active.resolved_at = Set(Some(now));
+    active.resolved_by = Set(Some(SYSTEM_USER_EMAIL.to_string()));
     active.updated_at = Set(now);
     active.muted_by_downtime_id = Set(None);
     let after = active.update(&txn).await.map_err(db_err)?;
@@ -2062,6 +2118,26 @@ pub async fn update_status_with<C: ConnectionTrait>(
     id: &str,
     status: &str,
 ) -> Result<alert_incidents::Model, errors::Error> {
+    write_status(conn, org_id, id, status, None).await
+}
+
+/// [`update_status`] by `by`; a resolve stores its closer and cause in the same write.
+pub async fn update_status_by(
+    org_id: &str,
+    id: &str,
+    status: &str,
+    by: &config::meta::alerts::incidents::Resolution,
+) -> Result<alert_incidents::Model, errors::Error> {
+    write_status(get_orm_client_rw().await, org_id, id, status, Some(by)).await
+}
+
+async fn write_status<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    id: &str,
+    status: &str,
+    by: Option<&config::meta::alerts::incidents::Resolution>,
+) -> Result<alert_incidents::Model, errors::Error> {
     let now = chrono::Utc::now().timestamp_micros();
 
     let incident = alert_incidents::Entity::find_by_id(id)
@@ -2083,12 +2159,15 @@ pub async fn update_status_with<C: ConnectionTrait>(
         active.resolved_at = Set(Some(now));
         // A manual reopen must run as a live incident, not stay muted forever.
         active.muted_by_downtime_id = Set(None);
+        if let Some(by) = by {
+            resolution::set_resolution(&mut active, by);
+        }
     } else if status == "open" {
         active.resolved_at = Set(None);
+        resolution::clear_resolution(&mut active);
         active.acknowledged_by = Set(None);
         active.acknowledged_at = Set(None);
         active.verdict = Set(None);
-        active.resolved_by = Set(None);
     }
 
     active
@@ -2634,34 +2713,10 @@ pub async fn list_with_cases<C: ConnectionTrait>(
 ) -> Result<Vec<alert_incidents::Model>, errors::Error> {
     let mut query = alert_incidents::Entity::find()
         .select_only()
-        // Skip topology_context for performance; the run summary columns feed the list's AI cell.
-        .column(alert_incidents::Column::Id)
-        .column(alert_incidents::Column::OrgId)
-        .column(alert_incidents::Column::Status)
-        .column(alert_incidents::Column::Severity)
-        .column(alert_incidents::Column::GroupValues)
-        .column(alert_incidents::Column::KeyType)
-        .column(alert_incidents::Column::FirstAlertAt)
-        .column(alert_incidents::Column::LastAlertAt)
-        .column(alert_incidents::Column::ResolvedAt)
-        .column(alert_incidents::Column::AlertCount)
-        .column(alert_incidents::Column::Title)
-        .column(alert_incidents::Column::AssignedTo)
-        .column(alert_incidents::Column::CreatedAt)
-        .column(alert_incidents::Column::UpdatedAt)
-        .column(alert_incidents::Column::MutedByDowntimeId)
-        .column(alert_incidents::Column::RcaRunId)
-        .column(alert_incidents::Column::RcaState)
-        .column(alert_incidents::Column::RcaStartedAt)
-        .column(alert_incidents::Column::RcaUpdatedAt)
-        .column(alert_incidents::Column::RcaOutcome)
-        .column(alert_incidents::Column::RcaConfidence)
-        .column(alert_incidents::Column::RcaSummary)
-        .column(alert_incidents::Column::RcaOffReason)
-        .column(alert_incidents::Column::SecurityCase)
-        .column(alert_incidents::Column::Historical)
+        .columns(list::listed_columns())
         .filter(alert_incidents::Column::OrgId.eq(org_id))
-        .order_by_desc(alert_incidents::Column::LastAlertAt);
+        .order_by_desc(alert_incidents::Column::LastAlertAt)
+        .order_by_desc(alert_incidents::Column::Id);
 
     if let Some(s) = status {
         query = query.filter(alert_incidents::Column::Status.eq(s));
@@ -2670,10 +2725,10 @@ pub async fn list_with_cases<C: ConnectionTrait>(
         query = query.filter(condition);
     }
 
-    let page_size = limit.max(1);
     query
-        .paginate(client, page_size)
-        .fetch_page(offset / page_size)
+        .limit(limit.max(1))
+        .offset(offset)
+        .all(client)
         .await
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }
@@ -3495,9 +3550,18 @@ pub async fn merge_cases(
     org_id: &str,
     target: &str,
     sources: &[String],
+    closer: &str,
     severity: Option<&str>,
 ) -> Result<MergedCases, errors::Error> {
-    merge_cases_with(get_orm_client_rw().await, org_id, target, sources, severity).await
+    merge_cases_with(
+        get_orm_client_rw().await,
+        org_id,
+        target,
+        sources,
+        closer,
+        severity,
+    )
+    .await
 }
 
 /// [`merge_cases`] on a given connection.
@@ -3506,9 +3570,10 @@ pub async fn merge_cases_with<C: TransactionTrait>(
     org_id: &str,
     target: &str,
     sources: &[String],
+    closer: &str,
     severity: Option<&str>,
 ) -> Result<MergedCases, errors::Error> {
-    merge_cases_absorbing_with(conn, org_id, target, sources, severity, |_, _| {}).await
+    merge_cases_absorbing_with(conn, org_id, target, sources, closer, severity, |_, _| {}).await
 }
 
 /// [`merge_cases`] that also hands `absorb` the target's group values and each locked source's,
@@ -3517,11 +3582,12 @@ pub async fn merge_cases_absorbing(
     org_id: &str,
     target: &str,
     sources: &[String],
+    closer: &str,
     severity: Option<&str>,
     absorb: impl FnMut(&mut serde_json::Value, &serde_json::Value),
 ) -> Result<MergedCases, errors::Error> {
     let conn = get_orm_client_rw().await;
-    merge_cases_absorbing_with(conn, org_id, target, sources, severity, absorb).await
+    merge_cases_absorbing_with(conn, org_id, target, sources, closer, severity, absorb).await
 }
 
 /// [`merge_cases_absorbing`] on a given connection.
@@ -3530,6 +3596,7 @@ pub async fn merge_cases_absorbing_with<C: TransactionTrait>(
     org_id: &str,
     target: &str,
     sources: &[String],
+    closer: &str,
     severity: Option<&str>,
     mut absorb: impl FnMut(&mut serde_json::Value, &serde_json::Value),
 ) -> Result<MergedCases, errors::Error> {
@@ -3620,6 +3687,7 @@ pub async fn merge_cases_absorbing_with<C: TransactionTrait>(
         if was_open {
             emptied.status = Set("resolved".to_string());
             emptied.resolved_at = Set(Some(now));
+            emptied.resolved_by = Set(Some(closer.to_string()));
             emptied.muted_by_downtime_id = Set(None);
             closed.push(source.clone());
         }
@@ -3718,6 +3786,9 @@ pub async fn move_entity_firings_with<C: TransactionTrait>(
                 severity: link.severity.as_deref(),
             };
             link_firing(&txn, target, &first, link.alert_fired_at, None).await?;
+            if let Some(value) = link.actual_value {
+                set_firing_value_with(&txn, target, alert_id, *fired_at, value).await?;
+            }
         }
         if let Some(severity) = link.severity.as_deref().filter(|s| rank(s) < rank(&raised)) {
             raised = severity.to_string();
@@ -4113,13 +4184,33 @@ pub async fn reopen_resolved(
     org_id: &str,
     id: &str,
 ) -> Result<Option<alert_incidents::Model>, errors::Error> {
-    let client = get_orm_client_rw().await;
+    reopen_resolved_with(get_orm_client_rw().await, org_id, id).await
+}
+
+/// [`reopen_resolved`] on a given connection.
+pub async fn reopen_resolved_with<C: ConnectionTrait>(
+    client: &C,
+    org_id: &str,
+    id: &str,
+) -> Result<Option<alert_incidents::Model>, errors::Error> {
     let now = chrono::Utc::now().timestamp_micros();
     let reopened = alert_incidents::Entity::update_many()
         .col_expr(alert_incidents::Column::Status, Expr::value("open"))
         .col_expr(
             alert_incidents::Column::ResolvedAt,
             Expr::value(Option::<i64>::None),
+        )
+        .col_expr(
+            alert_incidents::Column::ResolvedBy,
+            Expr::value(Option::<String>::None),
+        )
+        .col_expr(
+            alert_incidents::Column::ResolveCause,
+            Expr::value(Option::<String>::None),
+        )
+        .col_expr(
+            alert_incidents::Column::ResolveNote,
+            Expr::value(Option::<String>::None),
         )
         .col_expr(
             alert_incidents::Column::AcknowledgedBy,
@@ -4133,10 +4224,6 @@ pub async fn reopen_resolved(
             alert_incidents::Column::Verdict,
             Expr::value(Option::<String>::None),
         )
-        .col_expr(
-            alert_incidents::Column::ResolvedBy,
-            Expr::value(Option::<String>::None),
-        )
         .col_expr(alert_incidents::Column::UpdatedAt, Expr::value(now))
         .filter(alert_incidents::Column::OrgId.eq(org_id))
         .filter(alert_incidents::Column::Id.eq(id))
@@ -4147,7 +4234,10 @@ pub async fn reopen_resolved(
     if reopened.rows_affected == 0 {
         return Ok(None);
     }
-    get_rw(org_id, id).await
+    Ok(alert_incidents::Entity::find_by_id(id)
+        .filter(alert_incidents::Column::OrgId.eq(org_id))
+        .one(client)
+        .await?)
 }
 
 /// Records the verdict of the close that set `resolved_at` on the case row and on its timeline in
@@ -4418,9 +4508,22 @@ pub async fn remove_member(
     moved_to: Option<&str>,
     muted_by: Option<&str>,
 ) -> Result<Result<MemberRemoval, RemovalRefused>, errors::Error> {
+    let db = get_orm_client_rw().await;
+    remove_member_with(db, org_id, incident_id, split, pair, (moved_to, muted_by)).await
+}
+
+/// [`remove_member`] on a given connection.
+pub async fn remove_member_with(
+    db: &sea_orm::DatabaseConnection,
+    org_id: &str,
+    incident_id: &str,
+    split: &config::meta::alerts::incidents::SplitNote,
+    pair: Option<PairFor<'_>>,
+    (moved_to, muted_by): (Option<&str>, Option<&str>),
+) -> Result<Result<MemberRemoval, RemovalRefused>, errors::Error> {
     let alert_id = split.alert_id.as_str();
     let db_err = |e: sea_orm::DbErr| Error::DbError(DbError::SeaORMError(e.to_string()));
-    let txn = get_orm_client_rw().await.begin().await.map_err(db_err)?;
+    let txn = db.begin().await.map_err(db_err)?;
     let Some(incident) = alert_incidents::Entity::find_by_id(incident_id)
         .filter(alert_incidents::Column::OrgId.eq(org_id))
         .lock(LockType::Update)
@@ -4487,6 +4590,12 @@ pub async fn remove_member(
     active.first_alert_at = Set(kept.iter().map(|l| l.1).min().unwrap_or(0));
     active.last_alert_at = Set(kept.iter().map(|l| l.1).max().unwrap_or(0));
     active.updated_at = Set(now);
+    if incident.opening_alert_id.as_deref() == Some(alert_id)
+        && let Some(first) = repeat::first_firing(&txn, incident_id).await?
+    {
+        let labels = first.labels.as_deref();
+        repeat::Opener::of(&first.alert_id, &incident.group_values, labels).mark(&mut active);
+    }
     if let Some(topology) = without_alert_node(incident.topology_context.as_ref(), alert_id) {
         active.topology_context = Set(Some(topology));
     }
@@ -4641,10 +4750,16 @@ async fn move_firings(
     };
     let severity =
         stored_severity(firings).map_or_else(|| from.severity.clone(), |s| s.to_string());
+    let first_labels = firings
+        .iter()
+        .min_by_key(|l| (l.created_at, l.alert_fired_at))
+        .and_then(|l| l.labels.as_deref());
+    let group_values = serde_json::json!({});
+    let opener = repeat::Opener::of(&latest.alert_id, &group_values, first_labels);
     let mut row = new_incident(
         &from.org_id,
         &severity,
-        serde_json::json!({}),
+        group_values,
         &KeyType::AlertId.to_string(),
         (first, latest.alert_fired_at),
         Some(latest.alert_name.clone()),
@@ -4655,8 +4770,10 @@ async fn move_firings(
         row.id = Set(id.to_string());
     }
     row.alert_count = Set(firings.len() as i32);
+    opener.mark(&mut row);
     if latest.resolved_at.is_some() {
         row.status = Set("resolved".to_string());
+        row.resolved_by = Set(Some(SYSTEM_USER_EMAIL.to_string()));
         row.resolved_at = Set(firings.iter().filter_map(|l| l.resolved_at).max());
     } else {
         row.muted_by_downtime_id = Set(muted_by.map(str::to_string));
@@ -4944,9 +5061,7 @@ async fn resolve_stale<C: ConnectionTrait + TransactionTrait>(
     stale: &StaleRow,
     now: i64,
 ) -> Result<bool, errors::Error> {
-    use config::meta::alerts::incidents::{
-        CaseVerdict, IncidentEvent, NO_FURTHER_ACTIVITY_REASON, SYSTEM_USER_EMAIL,
-    };
+    use config::meta::alerts::incidents::{CaseVerdict, IncidentEvent, NO_FURTHER_ACTIVITY_REASON};
 
     let db_err = |e: sea_orm::DbErr| Error::DbError(DbError::SeaORMError(e.to_string()));
     let (org_id, id) = (incident.org_id.as_str(), incident.id.as_str());
@@ -4978,21 +5093,20 @@ async fn resolve_stale<C: ConnectionTrait + TransactionTrait>(
     let mut close = alert_incidents::Entity::update_many()
         .col_expr(alert_incidents::Column::Status, Expr::value("resolved"))
         .col_expr(alert_incidents::Column::ResolvedAt, Expr::value(Some(now)))
+        .col_expr(
+            alert_incidents::Column::ResolvedBy,
+            Expr::value(SYSTEM_USER_EMAIL),
+        )
         .col_expr(alert_incidents::Column::UpdatedAt, Expr::value(now))
         .col_expr(
             alert_incidents::Column::MutedByDowntimeId,
             Expr::value(Option::<String>::None),
         );
     if stale.security_case {
-        close = close
-            .col_expr(
-                alert_incidents::Column::Verdict,
-                Expr::value(CaseVerdict::Undetermined.as_str()),
-            )
-            .col_expr(
-                alert_incidents::Column::ResolvedBy,
-                Expr::value(SYSTEM_USER_EMAIL),
-            );
+        close = close.col_expr(
+            alert_incidents::Column::Verdict,
+            Expr::value(CaseVerdict::Undetermined.as_str()),
+        );
     }
     // The whole stale test again, so a firing, owner, ack or priority since the read keeps it open.
     let changed = close
@@ -5387,7 +5501,7 @@ mod tests {
             "CREATE TABLE alert_incident_alerts (incident_id TEXT NOT NULL, alert_id TEXT NOT NULL, \
              alert_fired_at BIGINT NOT NULL, alert_name TEXT NOT NULL, alert_kind TEXT NOT NULL, \
              correlation_reason TEXT, created_at BIGINT NOT NULL, resolved_at BIGINT, labels TEXT, \
-             severity TEXT, row_labels TEXT, PRIMARY KEY (incident_id, alert_id, alert_fired_at))",
+             severity TEXT, row_labels TEXT, actual_value DOUBLE PRECISION, PRIMARY KEY (incident_id, alert_id, alert_fired_at))",
         )
         .await
         .unwrap();
@@ -5420,6 +5534,7 @@ mod tests {
             labels: Set(labels.map(str::to_string)),
             severity: Set(None),
             row_labels: Set(row_labels.map(str::to_string)),
+            actual_value: Set(None),
         }
         .insert(db)
         .await
@@ -5890,6 +6005,7 @@ mod tests {
         let incident = incident.insert(db).await.unwrap();
         alert_incident_alerts::ActiveModel {
             row_labels: Set(None),
+            actual_value: Set(None),
             incident_id: Set(incident.id.clone()),
             alert_id: Set(alert_id.to_string()),
             alert_fired_at: Set(fired_at),
@@ -6113,6 +6229,7 @@ mod tests {
         for &(name, fired_at) in firings {
             alert_incident_alerts::ActiveModel {
                 row_labels: Set(None),
+                actual_value: Set(None),
                 incident_id: Set(incident.id.clone()),
                 alert_id: Set(format!("id-{name}")),
                 alert_fired_at: Set(fired_at),
@@ -6856,6 +6973,121 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_stale_close_is_the_systems_and_a_reopen_forgets_it() {
+        let db = incidents_db().await;
+        let backend = db.get_database_backend();
+        let stmt = Schema::new(backend).create_table_from_entity(alert_incident_alerts::Entity);
+        db.execute(backend.build(&stmt)).await.unwrap();
+        let id = incident_at(&db, "acme", 1).await;
+        auto_resolve_stale_with(&db, 10, 10, StaleScope::Ops)
+            .await
+            .unwrap();
+        let row = alert_incidents::Entity::find_by_id(id.clone())
+            .one(&db)
+            .await;
+        let closed = row.unwrap().unwrap();
+        assert_eq!(closed.resolved_by.as_deref(), Some(SYSTEM_USER_EMAIL));
+        let mut noted: alert_incidents::ActiveModel = closed.into();
+        noted.resolve_note = Set(Some("note".to_string()));
+        noted.resolve_cause = Set(Some("noisy_threshold".to_string()));
+        noted.update(&db).await.unwrap();
+
+        let reopened = reopen_resolved_with(&db, "acme", &id).await.unwrap();
+        let reopened = reopened.unwrap();
+        assert_eq!(reopened.status, "open");
+        assert_eq!(
+            (
+                reopened.resolved_by,
+                reopened.resolve_cause,
+                reopened.resolve_note
+            ),
+            (None, None, None)
+        );
+        let again = reopen_resolved_with(&db, "acme", &id).await.unwrap();
+        assert!(again.is_none());
+    }
+
+    #[tokio::test]
+    async fn moving_the_opening_alert_out_keys_both_incidents_by_their_own_opener() {
+        use config::meta::alerts::incidents::{InferredBy, SplitNote, repeat_key, repeat_target};
+        let db = incidents_db().await;
+        let backend = db.get_database_backend();
+        let schema = Schema::new(backend);
+        for stmt in [
+            schema.create_table_from_entity(alert_incident_alerts::Entity),
+            schema.create_table_from_entity(alert_states::Entity),
+        ] {
+            db.execute(backend.build(&stmt)).await.unwrap();
+        }
+        let opener = FirstAlert {
+            labels: Some(r#"{"host":"h1"}"#),
+            ..FIRST
+        };
+        open_fixed(&db, "inc-1", &opener, 100).await.unwrap();
+        let joined = FirstAlert {
+            alert_id: "later",
+            ..FIRST
+        };
+        link_firing(&db, "inc-1", &joined, 200, None).await.unwrap();
+        alert_incident_alerts::Entity::update_many()
+            .col_expr(
+                alert_incident_alerts::Column::ResolvedAt,
+                Expr::value(150_i64),
+            )
+            .filter(alert_incident_alerts::Column::AlertId.eq(opener.alert_id))
+            .exec(&db)
+            .await
+            .unwrap();
+        let split = SplitNote {
+            alert_id: opener.alert_id.to_string(),
+            alert_name: opener.alert_name.to_string(),
+            inferred_by: InferredBy::Ai,
+            reason: String::new(),
+        };
+        let moved = remove_member_with(&db, "demo-org", "inc-1", &split, None, (None, None))
+            .await
+            .unwrap()
+            .unwrap();
+
+        let row = |id: String| {
+            let find = alert_incidents::Entity::find_by_id(id).one(&db);
+            async move { find.await.unwrap().unwrap() }
+        };
+        let (kept, own) = (row("inc-1".to_string()).await, row(moved.moved_to).await);
+        let grouped = repeat_target(&kept.group_values, None);
+        assert_eq!(kept.opening_alert_id.as_deref(), Some("later"));
+        assert_eq!(kept.repeat_key, Some(repeat_key("later", &grouped)));
+        let by_labels = repeat_target(&own.group_values, opener.labels);
+        assert_eq!(own.opening_alert_id.as_deref(), Some(opener.alert_id));
+        assert_eq!(
+            own.repeat_key,
+            Some(repeat_key(opener.alert_id, &by_labels))
+        );
+        assert_eq!(own.status, "resolved");
+        assert_eq!(own.resolved_by.as_deref(), Some(SYSTEM_USER_EMAIL));
+    }
+
+    #[tokio::test]
+    async fn a_firing_keeps_the_number_that_fired_it() {
+        for (name, db, schema) in kind_backends().await {
+            open_fixed(&db, "inc-1", &FIRST, 100).await.unwrap();
+            for (fired_at, value, stored) in [
+                (100, f64::NAN, false),
+                (100, f64::INFINITY, false),
+                (101, 1.0, false),
+                (100, 97.25, true),
+            ] {
+                let set =
+                    set_firing_value_with(&db, "inc-1", FIRST.alert_id, fired_at, value).await;
+                assert_eq!(set.unwrap(), stored, "{name}: {fired_at} {value}");
+            }
+            let row = alert_incident_alerts::Entity::find().one(&db).await;
+            assert_eq!(row.unwrap().unwrap().actual_value, Some(97.25), "{name}");
+            drop_kind_schema(schema).await;
+        }
+    }
+
+    #[tokio::test]
     async fn the_bulk_auto_resolve_clears_the_mute_and_records_it_or_changes_nothing() {
         use config::meta::alerts::incidents::{IncidentEvent, IncidentEventType};
 
@@ -6900,7 +7132,12 @@ mod tests {
                 &events[..],
                 [
                     IncidentEvent {
-                        event_type: IncidentEventType::Resolved { user_id: None, reason: None },
+                        event_type: IncidentEventType::Resolved {
+                            user_id: None,
+                            reason: None,
+                            cause: None,
+                            note: None,
+                        },
                         ..
                     },
                     IncidentEvent {
@@ -7309,6 +7546,7 @@ mod tests {
             let row = row.insert(&db).await.unwrap();
             alert_incident_alerts::ActiveModel {
                 row_labels: Set(None),
+                actual_value: Set(None),
                 incident_id: Set(row.id.clone()),
                 alert_id: Set("a1".to_string()),
                 alert_fired_at: Set(1),
@@ -7562,6 +7800,7 @@ mod tests {
             "acme",
             &target,
             &[source.clone(), done.clone()],
+            "ana@example.com",
             Some("P1"),
         )
         .await
@@ -7575,6 +7814,12 @@ mod tests {
         let source_row = row(source.clone()).await;
         assert_eq!(source_row.status, "resolved");
         assert!(source_row.resolved_at.is_some());
+        assert_eq!(source_row.resolved_by.as_deref(), Some("ana@example.com"));
+        assert_eq!(
+            row(done.clone()).await.resolved_by,
+            None,
+            "it was closed before"
+        );
         let links = alert_incident_alerts::Entity::find()
             .filter(alert_incident_alerts::Column::IncidentId.eq(target.as_str()))
             .count(&db)
@@ -7616,6 +7861,7 @@ mod tests {
             "acme",
             &target,
             std::slice::from_ref(&source),
+            SYSTEM_USER_EMAIL,
             None,
             |into, from| {
                 seen.push(from["host"].clone());
@@ -7650,7 +7896,7 @@ mod tests {
             counted_once(&db, &source).await;
             sources.push(source);
         }
-        merge_cases_with(&db, "acme", &target, &sources, None)
+        merge_cases_with(&db, "acme", &target, &sources, SYSTEM_USER_EMAIL, None)
             .await
             .unwrap();
         let merged = alert_incidents::Entity::find_by_id(target.clone())
@@ -7686,13 +7932,15 @@ mod tests {
                 .await
                 .unwrap();
         }
-        merge_cases_with(&db, "acme", &target, std::slice::from_ref(&source), None)
+        let sources = std::slice::from_ref(&source);
+        merge_cases_with(&db, "acme", &target, sources, SYSTEM_USER_EMAIL, None)
             .await
             .unwrap();
         let merged = get_with(&db, "acme", &target).await.unwrap().unwrap();
         assert_eq!(merged.severity, "P1", "the absorbed P1 is not lost");
         let third = alert_fired_into(&db, "siem-dcsync", "open", 60).await;
-        merge_cases_with(&db, "acme", &target, &[third], Some("P4"))
+        let (sources, by) = ([third], SYSTEM_USER_EMAIL);
+        merge_cases_with(&db, "acme", &target, &sources, by, Some("P4"))
             .await
             .unwrap();
         let merged = get_with(&db, "acme", &target).await.unwrap().unwrap();
@@ -7709,7 +7957,8 @@ mod tests {
         db.execute(backend.build(&stmt)).await.unwrap();
         let target = alert_fired_into(&db, "siem-lsass", "open", 50).await;
         let source = alert_fired_into(&db, "siem-mimikatz", "open", 10).await;
-        let merged = merge_cases_with(&db, "acme", &target, std::slice::from_ref(&source), None)
+        let sources = std::slice::from_ref(&source);
+        let merged = merge_cases_with(&db, "acme", &target, sources, SYSTEM_USER_EMAIL, None)
             .await
             .unwrap();
         assert_eq!(merged.closed, std::slice::from_ref(&source));
@@ -7755,11 +8004,16 @@ mod tests {
                 Expr::value(r#"{"host":"x"}"#),
             )
             .col_expr(alert_incident_alerts::Column::Severity, Expr::value("P1"))
+            .col_expr(
+                alert_incident_alerts::Column::ActualValue,
+                Expr::value(97.5),
+            )
             .exec(&db)
             .await
             .unwrap();
         alert_incident_alerts::ActiveModel {
             row_labels: Set(None),
+            actual_value: Set(None),
             incident_id: Set(roll_up.clone()),
             alert_id: Set("siem-scan".to_string()),
             alert_fired_at: Set(11),
@@ -7812,7 +8066,13 @@ mod tests {
         );
         let x = get_with(&db, "acme", &on_x).await.unwrap().unwrap();
         assert_eq!(x.severity, "P1", "the moved firing's priority");
-        merge_cases_with(&db, "acme", &on_y, std::slice::from_ref(&roll_up), None)
+        let key = (on_x.clone(), "siem-scan".to_string(), 10);
+        let link = alert_incident_alerts::Entity::find_by_id(key)
+            .one(&db)
+            .await;
+        assert_eq!(link.unwrap().unwrap().actual_value, Some(97.5));
+        let sources = std::slice::from_ref(&roll_up);
+        merge_cases_with(&db, "acme", &on_y, sources, SYSTEM_USER_EMAIL, None)
             .await
             .unwrap();
         assert_eq!(firings(on_y).await, [11], "only y's evidence belongs on y");
@@ -7829,9 +8089,16 @@ mod tests {
 
         let missing = "no-such-case".to_string();
         assert!(
-            merge_cases_with(&db, "acme", &target, &[source.clone(), missing], Some("P1"))
-                .await
-                .is_err()
+            merge_cases_with(
+                &db,
+                "acme",
+                &target,
+                &[source.clone(), missing],
+                SYSTEM_USER_EMAIL,
+                Some("P1")
+            )
+            .await
+            .is_err()
         );
         let source_row = alert_incidents::Entity::find_by_id(source.clone())
             .one(&db)
@@ -7855,7 +8122,7 @@ mod tests {
             .unwrap();
         assert_eq!(left, 1, "the first source's firings rolled back");
         assert!(
-            merge_cases_with(&db, "other", &target, &[source], None)
+            merge_cases_with(&db, "other", &target, &[source], SYSTEM_USER_EMAIL, None)
                 .await
                 .is_err()
         );
@@ -8385,7 +8652,7 @@ mod tests {
     }
 
     /// Postgres first when `ZO_META_POSTGRES_DSN` is set, so a failure names it; then SQLite.
-    async fn kind_backends() -> Vec<(&'static str, DatabaseConnection, Option<String>)> {
+    pub(super) async fn kind_backends() -> Vec<(&'static str, DatabaseConnection, Option<String>)> {
         let sqlite = incidents_db().await;
         let backend = sqlite.get_database_backend();
         let stmt = Schema::new(backend).create_table_from_entity(alert_incident_alerts::Entity);
@@ -8418,7 +8685,7 @@ mod tests {
         out
     }
 
-    async fn drop_kind_schema(schema: Option<String>) {
+    pub(super) async fn drop_kind_schema(schema: Option<String>) {
         let Some(schema) = schema else {
             return;
         };
@@ -8449,7 +8716,7 @@ mod tests {
         .id
     }
 
-    async fn link_at(
+    pub(super) async fn link_at(
         db: &DatabaseConnection,
         incident_id: &str,
         alert_id: &str,
@@ -8468,6 +8735,7 @@ mod tests {
     ) {
         alert_incident_alerts::ActiveModel {
             row_labels: Set(None),
+            actual_value: Set(None),
             incident_id: Set(incident_id.to_string()),
             alert_id: Set(alert_id.to_string()),
             alert_fired_at: Set(at),
@@ -8885,6 +9153,7 @@ mod tests {
                     assert_eq!(before.status, "open");
                     assert_eq!(after.status, "resolved");
                     assert!(after.resolved_at.is_some());
+                    assert_eq!(after.resolved_by.as_deref(), Some(SYSTEM_USER_EMAIL));
                     assert_eq!(
                         resolve_if_recovered_with(&db, "demo-org", &id, owned)
                             .await

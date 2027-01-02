@@ -344,10 +344,15 @@ mod m20261231_000022_retire_workflows;
 mod m20261231_000022_secret_store_integration;
 mod m20261231_000023_add_autoresolve_run_incident_index;
 mod m20261231_000024_add_row_labels_to_alert_incident_alerts;
+mod m20261231_000025_add_resolution_to_alert_incidents;
 mod m20261231_000025_service_streams_id_to_varchar;
+mod m20261231_000026_add_repeat_key_to_alert_incidents;
 mod m20261231_000026_add_security_entity_evaluations_entity_index;
+mod m20261231_000027_add_alert_incidents_list_indexes;
 mod m20261231_000027_add_soc_metrics_to_alert_incidents;
+mod m20261231_000028_add_run_number_to_rca_runs;
 mod m20261231_000028_add_scheduler_facts_to_eval_job_states;
+mod m20261231_000029_add_actual_value_to_alert_incident_alerts;
 mod m20261231_000029_delete_eval_watermark_kv;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
@@ -1168,6 +1173,11 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000027_add_soc_metrics_to_alert_incidents::Migration),
             Box::new(m20261231_000028_add_scheduler_facts_to_eval_job_states::Migration),
             Box::new(m20261231_000029_delete_eval_watermark_kv::Migration),
+            Box::new(m20261231_000025_add_resolution_to_alert_incidents::Migration),
+            Box::new(m20261231_000026_add_repeat_key_to_alert_incidents::Migration),
+            Box::new(m20261231_000027_add_alert_incidents_list_indexes::Migration),
+            Box::new(m20261231_000028_add_run_number_to_rca_runs::Migration),
+            Box::new(m20261231_000029_add_actual_value_to_alert_incident_alerts::Migration),
         ]
     }
 }
@@ -1386,6 +1396,14 @@ mod tests {
         ),
         (213, "m20261231_000027_add_soc_metrics_to_alert_incidents"),
         (214, "m20261231_000029_delete_eval_watermark_kv"),
+        (215, "m20261231_000025_add_resolution_to_alert_incidents"),
+        (216, "m20261231_000026_add_repeat_key_to_alert_incidents"),
+        (217, "m20261231_000027_add_alert_incidents_list_indexes"),
+        (218, "m20261231_000028_add_run_number_to_rca_runs"),
+        (
+            219,
+            "m20261231_000029_add_actual_value_to_alert_incident_alerts",
+        ),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail

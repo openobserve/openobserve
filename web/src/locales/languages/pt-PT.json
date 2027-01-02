@@ -13131,7 +13131,6 @@
         "cancelledByChecks": "Cancelada por {user} às {time} UTC após {duration}. {done} de {total} verificações concluídas; os resultados parciais abaixo não são um veredicto.",
         "cancelledAtChecks": "Cancelada às {time} UTC após {duration}. {done} de {total} verificações concluídas; os resultados parciais abaixo não são um veredicto.",
         "loadingReport": "A carregar o relatório…",
-        "readFullReport": "Leia o relatório completo no separador Relatório",
         "reportLoadFailedTitle": "Não foi possível carregar o relatório",
         "reportAfterRunText": "O agente ainda está a verificar. Os seus passos aparecem no fio de Investigação do separador Análise do incidente à medida que acontecem.",
         "noReportTitle": "Nenhum relatório para esta execução",

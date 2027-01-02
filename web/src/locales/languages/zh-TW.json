@@ -13126,7 +13126,6 @@
         "cancelledByChecks": "已由 {user} 於 {time} UTC 取消，經過 {duration}。已完成 {done} 項（共 {total} 項）檢查；下方部分結果不構成結論。",
         "cancelledAtChecks": "已於 {time} UTC 取消，經過 {duration}。已完成 {done} 項（共 {total} 項）檢查；下方部分結果不構成結論。",
         "loadingReport": "正在載入報表…",
-        "readFullReport": "在「報表」分頁閱讀完整報表",
         "reportLoadFailedTitle": "無法載入報表",
         "reportAfterRunText": "代理仍在檢查中。其步驟會即時顯示在「事件分析」分頁的調查討論串中。",
         "noReportTitle": "此執行沒有報表",

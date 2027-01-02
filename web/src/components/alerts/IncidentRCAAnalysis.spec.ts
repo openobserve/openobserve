@@ -47,7 +47,7 @@ import {
   RCA_T0,
   rcaEvidenceEntry,
   rcaRun,
-  rcaRunItem,
+  rcaRunItem as unnumberedRunItem,
   rcaRunSummary,
   rcaRunSummaryBlocked,
   rcaRunSummaryCancelled,
@@ -70,6 +70,12 @@ import type { RcaRunSummary, RcaSteering, RcaThread } from "@/services/incidents
 import en from "@/locales/languages/en-US.json";
 
 const steerRca = vi.mocked(incidentsService.steerRca);
+
+/** A run as the server lists it: "run-2" is its incident's run number 2. */
+const rcaRunItem = (over: Parameters<typeof unnumberedRunItem>[0] = {}) => {
+  const item = unnumberedRunItem(over);
+  return { run_number: Number(item.run_id.replace("run-", "")), ...item };
+};
 
 /** What the live stream holds for the thread's run; a test sets the parts it needs. */
 interface StreamAnswers {
@@ -500,8 +506,28 @@ describe("IncidentRCAAnalysis", () => {
     });
   });
 
+  describe("hideThread: the page shows the thread itself", () => {
+    it("leaves the thread, its dock and the two-column grid out", async () => {
+      answers.runSummary = rcaRunSummaryLive();
+      await showPanel(liveProps({ hideThread: true }));
+
+      expect(byTest(wrapper, "rca-thread-column").exists()).toBe(false);
+      expect(byTest(wrapper, "rca-steer-dock").exists()).toBe(false);
+      expect(byTest(wrapper, "rca-analysis-container").classes()).not.toContain("lg:grid");
+    });
+
+    it("asks the page to bring the thread forward, and stays on the report", async () => {
+      await showPanel({ ...completedProps(), hideThread: true, view: "report" });
+
+      await byTest(wrapper, "rca-report-open-thread-btn").trigger("click");
+
+      expect(wrapper.emitted("focus-thread")).toEqual([["thread"]]);
+      expect(wrapper.emitted("open-analysis")).toBeUndefined();
+    });
+  });
+
   describe("TH40 banners from the run summary", () => {
-    // The suite pins TZ=UTC; a zone 5:30 ahead proves the banners format in UTC, not local time.
+    // The suite pins TZ=UTC; a zone 5:30 ahead proves the banners format in the user's zone, not the browser's.
     beforeAll(() => {
       process.env.TZ = "Asia/Kolkata";
     });
@@ -663,6 +689,21 @@ describe("IncidentRCAAnalysis", () => {
         );
       },
     );
+
+    it("tells the cancel time in the user's chosen zone", async () => {
+      const chosen = store.state.timezone;
+      store.state.timezone = "Asia/Tokyo";
+      answers.thread = null;
+      answers.threadStatus = "expired";
+      try {
+        await showPanel(cancelledProps(5));
+        expect(byTest(wrapper, "rca-cancelled-message").text()).toContain(
+          "Cancelled by a.rao at 17:56:20 GMT+9 after 1m00s.",
+        );
+      } finally {
+        store.state.timezone = chosen;
+      }
+    });
   });
 
   describe("analysis bar", () => {
@@ -853,10 +894,10 @@ describe("IncidentRCAAnalysis", () => {
       createObjectURL.mockClear().mockReturnValueOnce("blob:rca");
       vi.mocked(URL.revokeObjectURL).mockClear();
       const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-      // The shown run-1 is Run 2: run-0 came before it.
+      // The number is the server's: the shown run-1 is the incident's Run 2.
       await showPanel({
         ...completedProps(),
-        history: [rcaRunItem(), rcaRunItem({ run_id: "run-0" })],
+        history: [rcaRunItem({ run_number: 2 }), rcaRunItem({ run_id: "run-0", run_number: 1 })],
       });
 
       await byTest(wrapper, "rca-download-btn").trigger("click");
@@ -998,7 +1039,7 @@ describe("IncidentRCAAnalysis", () => {
 
       expect(byTest(wrapper, "rca-run-selector").exists()).toBe(true);
       expect(byTest(wrapper, "rca-reanalyze-btn").exists()).toBe(false);
-      expect(byTest(wrapper, "rca-more-btn").exists()).toBe(false);
+      expect(byTest(wrapper, "rca-more-btn").exists()).toBe(true);
       expect(byTest(wrapper, "rca-thread-column").exists()).toBe(false);
       expect(byTest(wrapper, "rca-verdict-card").exists()).toBe(false);
       const content = byTest(wrapper, "rca-report-tab-content");
@@ -1021,7 +1062,7 @@ describe("IncidentRCAAnalysis", () => {
       await wrapper.setProps({ viewedRun: rcaRunItem({ run_id: "run-0" }) });
       finishCopy();
       await flushPromises();
-      expect(wrapper.findComponent({ name: "RcaAnalysisBar" }).props("copyPreview")).toBeNull();
+      expect(wrapper.findComponent({ name: "RcaReportView" }).props("copyPreview")).toBeNull();
     });
 
     it("when the report fails to load, says so in red with Retry, not that the run had none", async () => {
@@ -1050,6 +1091,58 @@ describe("IncidentRCAAnalysis", () => {
       expect(byTest(wrapper, "rca-report-copy-btn").exists()).toBe(false);
       await pending.get('[data-test="rca-report-follow-thread"]').trigger("click");
       expect(wrapper.emitted("open-analysis")).toHaveLength(1);
+    });
+  });
+
+  describe("the page shows the thread beside every tab (hide-thread)", () => {
+    it("never shows a second thread; a running card points to the page's one or offers to open it", async () => {
+      answers.runSummary = rcaRunSummaryLive();
+      await showPanel(liveProps({ hideThread: true, threadOpen: true }));
+      expect(byTest(wrapper, "rca-thread-column").exists()).toBe(false);
+      expect(byTest(wrapper, "rca-running-thread-hint").exists()).toBe(true);
+      expect(byTest(wrapper, "rca-running-open-thread").exists()).toBe(false);
+
+      await wrapper.setProps({ threadOpen: false });
+      expect(byTest(wrapper, "rca-running-thread-hint").exists()).toBe(false);
+      await byTest(wrapper, "rca-running-open-thread").trigger("click");
+      expect(wrapper.emitted("focus-thread")).toEqual([["thread"]]);
+    });
+
+    it("a live run's report follows the page's thread, not the analysis", async () => {
+      answers.runSummary = rcaRunSummaryLive();
+      await showPanel(liveProps({ hideThread: true, threadOpen: false, view: "report" }));
+      await byTest(wrapper, "rca-report-follow-thread").trigger("click");
+      expect(wrapper.emitted("focus-thread")).toEqual([["thread"]]);
+      expect(wrapper.emitted("open-analysis")).toBeUndefined();
+    });
+
+    it("the counts jump to their section, and to the page's own tabs", async () => {
+      Element.prototype.scrollIntoView = vi.fn();
+      answers.runSummary = rcaRunSummary();
+      await showPanel({
+        ...completedProps(),
+        hideThread: true,
+        firings: [{ alert_id: "a", alert_name: "A", alert_fired_at: RCA_T0 }],
+      });
+
+      await byTest(wrapper, "rca-jump-hypotheses").trigger("click");
+      expect(document.activeElement).toBe(byTest(wrapper, "rca-hypotheses").element);
+      await byTest(wrapper, "rca-jump-firings").trigger("click");
+      expect(wrapper.emitted("open-page")).toEqual([["firings"]]);
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    });
+
+    it("Copy summary copies the verdict and the answer, without the report", async () => {
+      answers.runSummary = rcaRunSummary();
+      await showPanel({ ...completedProps(), view: "report" });
+
+      await byTest(wrapper, "rca-report-copy-summary-btn").trigger("click");
+      await flushPromises();
+      const text = writeText.mock.calls[0][0];
+      expect(text).toMatch(/Run 1.*Root cause identified/);
+      expect(text).toContain(rcaRunSummary().card.headline);
+      expect(text).not.toContain("Memory leak in the payment service.");
+      expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }));
     });
   });
 
@@ -1247,9 +1340,9 @@ describe("IncidentRCAAnalysis", () => {
 
   describe("Phase 3: summary sections (F1, VE36, VE42)", () => {
     const SECTIONS = [
-      "rca-what-happened",
-      "rca-hypotheses",
       "rca-evidence-list",
+      "rca-hypotheses",
+      "rca-what-happened",
       "rca-blind-spots",
     ] as const;
 
@@ -1285,7 +1378,10 @@ describe("IncidentRCAAnalysis", () => {
       // Copy report stays in the ⋯ menu.
       expect(byTest(wrapper, "rca-copy-btn").attributes("data-disabled")).toBe("false");
 
-      await byTest(wrapper, "rca-open-report-tab").trigger("click");
+      const toReport = byTest(wrapper, "rca-open-report-tab");
+      expect(toReport.text()).toContain("Read the full report");
+      expect(toReport.text()).not.toContain("tab");
+      await toReport.trigger("click");
       expect(wrapper.emitted("open-report")).toHaveLength(1);
     });
 
@@ -1394,8 +1490,8 @@ describe("IncidentRCAAnalysis", () => {
       );
       expect(byTest(wrapper, "rca-verdict-band").text()).toBe("No confidence");
       expect(shownSections(wrapper)).toEqual([
-        "rca-hypotheses",
         "rca-evidence-list",
+        "rca-hypotheses",
         "rca-blind-spots",
       ]);
       expect(byTest(wrapper, "rca-blind-spot").text()).toContain("3 stages did not run");
@@ -1639,9 +1735,9 @@ describe("IncidentRCAAnalysis", () => {
       expect(byTest(wrapper, "rca-paused-title").text()).toBe(
         "Paused after “Map the checkout dependencies”",
       );
-      // RCA_T0 + 30 min in the store's UTC zone.
+      // RCA_T0 + 30 min in the store's UTC zone, on a day that is not today.
       expect(byTest(wrapper, "rca-paused-deadline").text()).toBe(
-        "The agent waits until 09:23 UTC for an answer, then closes the run as Blocked.",
+        "The agent waits until Oct 9, 09:23 UTC for an answer, then closes the run as Blocked.",
       );
       expect(byTest(wrapper, "rca-thread-question-status").text()).toBe("Waiting for an answer");
       expect(byTest(wrapper, "rca-steer-composer").exists()).toBe(true);

@@ -174,3 +174,14 @@ export function rcaFailedAnalyses(
     failedRuns.map((run) => rcaFailReason(run.error_reason)),
   );
 }
+
+/** Where a fact or count of the verdict leads. */
+export type RcaJumpTarget =
+  "evidence" | "hypotheses" | "blind-spots" | "events" | "firings" | "service-map";
+
+/** One label of the incident, as its chip shows it. */
+export interface RcaIncidentDimension {
+  key: string;
+  label: string;
+  value: string;
+}

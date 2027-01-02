@@ -87,6 +87,9 @@ describe("IncidentServiceMapTab", () => {
     return wrapper;
   };
   const map = () => wrapper.findComponent({ name: "IncidentMap" });
+  const whole = () => wrapper.get('[data-test="incident-service-map-whole"]');
+  const pick = (value: Record<string, unknown>) =>
+    wrapper.findComponent({ name: "DateTime" }).vm.$emit("on:date-change", value);
 
   beforeEach(() => {
     push.mockReset();
@@ -117,27 +120,52 @@ describe("IncidentServiceMapTab", () => {
     expect(map().props("subject").around).toEqual(["payments"]);
   });
 
-  it("shows the last 15 minutes while the incident is open or acknowledged", () => {
+  it("starts at the whole incident, up to now while it is open or acknowledged", () => {
     for (const status of ["open", "acknowledged"]) {
       mountTab({ incident: incident({ status }) });
 
-      expect(map().props("timeRange")).toEqual({
-        startTime: NOW * 1000 - 15 * 60 * US,
-        endTime: NOW * 1000,
-      });
-      expect(wrapper.findComponent({ name: "DateTime" }).props("defaultType")).toBe("relative");
+      const window = { startTime: ONSET, endTime: NOW * 1000 };
+      expect(map().props("timeRange")).toEqual(window);
+      const picker = wrapper.findComponent({ name: "DateTime" });
+      expect(picker.props("defaultType")).toBe("absolute");
+      expect(picker.props("defaultAbsoluteTime")).toEqual(window);
       wrapper.unmount();
     }
   });
 
-  it("shows the 15 minutes after onset once the incident is resolved", () => {
+  it("starts at the whole incident, up to when it was resolved", () => {
     mountTab({ incident: incident({ status: "resolved", resolved_at: ONSET + 3600 * US }) });
 
-    const window = { startTime: ONSET, endTime: ONSET + 15 * 60 * US };
-    expect(map().props("timeRange")).toEqual(window);
-    const picker = wrapper.findComponent({ name: "DateTime" });
-    expect(picker.props("defaultType")).toBe("absolute");
-    expect(picker.props("defaultAbsoluteTime")).toEqual(window);
+    expect(map().props("timeRange")).toEqual({
+      startTime: ONSET,
+      endTime: ONSET + 3600 * US,
+    });
+    expect(whole().attributes("aria-pressed")).toBe("true");
+  });
+
+  it("ignores the picker reporting the window it was given", async () => {
+    mountTab({ incident: incident() });
+
+    pick({ startTime: ONSET - 1, endTime: ONSET, userChangedValue: false });
+    await flushPromises();
+
+    expect(map().props("timeRange")).toEqual({ startTime: ONSET, endTime: NOW * 1000 });
+    expect(whole().attributes("aria-pressed")).toBe("true");
+  });
+
+  it("goes back to the whole incident after another window", async () => {
+    mountTab({ incident: incident() });
+    pick({ startTime: 5 * US, endTime: 905 * US, userChangedValue: true });
+    await flushPromises();
+    expect(whole().attributes("aria-pressed")).toBe("false");
+
+    await whole().trigger("click");
+
+    expect(map().props("timeRange")).toEqual({ startTime: ONSET, endTime: NOW * 1000 });
+    expect(wrapper.findComponent({ name: "DateTime" }).props("defaultAbsoluteTime")).toEqual({
+      startTime: ONSET,
+      endTime: NOW * 1000,
+    });
   });
 
   it("moves the window with its own time picker", async () => {
@@ -171,7 +199,7 @@ describe("IncidentServiceMapTab", () => {
     });
   });
 
-  it("re-anchors a relative window to now when refreshed, and reads the map again", async () => {
+  it("moves the end of an open incident to now when refreshed, and reads the map again", async () => {
     mountTab({ incident: incident() });
     refreshMap.mockClear();
     vi.setSystemTime(NOW + 10 * 60_000);
@@ -179,11 +207,27 @@ describe("IncidentServiceMapTab", () => {
     await wrapper.get('[data-test="incident-service-map-refresh"]').trigger("click");
 
     const now = (NOW + 10 * 60_000) * 1000;
-    expect(map().props("timeRange")).toEqual({ startTime: now - 15 * 60 * US, endTime: now });
+    expect(map().props("timeRange")).toEqual({ startTime: ONSET, endTime: now });
     expect(refreshMap).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps a resolved incident's absolute window as it is on refresh", async () => {
+  it("re-anchors a relative window to now when refreshed", async () => {
+    mountTab({ incident: incident() });
+    pick({
+      startTime: NOW * 1000 - 15 * 60 * US,
+      endTime: NOW * 1000,
+      valueType: "relative",
+      relativeTimePeriod: "15m",
+    });
+    vi.setSystemTime(NOW + 10 * 60_000);
+
+    await wrapper.get('[data-test="incident-service-map-refresh"]').trigger("click");
+
+    const now = (NOW + 10 * 60_000) * 1000;
+    expect(map().props("timeRange")).toEqual({ startTime: now - 15 * 60 * US, endTime: now });
+  });
+
+  it("keeps a resolved incident's window as it is on refresh", async () => {
     mountTab({ incident: incident({ status: "resolved" }) });
     vi.setSystemTime(NOW + 10 * 60_000);
 

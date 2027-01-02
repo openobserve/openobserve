@@ -15,11 +15,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <section data-test="rca-what-happened" :aria-labelledby="headingId" class="flex flex-col">
-    <div class="mb-3 flex flex-wrap items-baseline gap-2">
-      <h3 :id="headingId" class="text-text-heading m-0 text-base font-bold">
-        {{ t("alerts.incidents.rcaSummary.whatHappened") }}
-      </h3>
+  <RcaSection
+    data-test="rca-what-happened"
+    :title="t('alerts.incidents.rcaSummary.whatHappened')"
+    :boxed="boxed"
+    icon="history"
+    head-class="mb-3 flex flex-wrap items-baseline gap-2"
+  >
+    <template #head>
       <span v-if="!live" class="text-text-secondary text-xs">
         {{ t("alerts.incidents.rcaSummary.eventCount", { count: entries.length }, entries.length) }}
       </span>
@@ -34,7 +37,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           {{ markerLabel(marker) }}
         </span>
       </span>
-    </div>
+    </template>
 
     <p v-if="live" data-test="rca-timeline-pending" class="text-text-secondary text-compact m-0">
       {{ t("alerts.incidents.rcaSummary.timelineComesWithReport") }}
@@ -143,7 +146,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </RcaFoldRow>
       </template>
     </ol>
-  </section>
+  </RcaSection>
 </template>
 
 <script setup lang="ts">
@@ -162,6 +165,7 @@ import { timezoneAbbr } from "@/utils/formatters";
 import RcaEvidenceCard from "./RcaEvidenceCard.vue";
 import RcaFoldRow from "./RcaFoldRow.vue";
 import RcaInlineText from "./RcaInlineText.vue";
+import RcaSection from "./RcaSection.vue";
 
 const props = withDefaults(
   defineProps<{
@@ -175,8 +179,10 @@ const props = withDefaults(
     timezone?: string;
     /** This incident's own firings; a row that is one of them needs no evidence. */
     firings?: Pick<IncidentAlert, "alert_name" | "alert_fired_at">[];
+    /** The incident page's card. */
+    boxed?: boolean;
   }>(),
-  { timezone: "UTC", firings: () => [] },
+  { timezone: "UTC", firings: () => [], boxed: false },
 );
 
 defineEmits<{
@@ -185,7 +191,6 @@ defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
-const headingId = useId();
 const baseId = useId();
 
 const MARKER: Record<RcaTimelineStatus, { dot: string; tag: string }> = {

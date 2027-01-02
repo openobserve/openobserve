@@ -26,7 +26,7 @@ import {
   rcaEvidenceTitle,
   rcaHypothesisStatusLabel,
   rcaStatusHistoryLine,
-  rcaUtcRange,
+  rcaTimeRange,
   sortedRcaTimeline,
   rcaPageRecommendation,
   rcaVerdictDetails,
@@ -122,21 +122,27 @@ describe("rcaSummary helpers", () => {
   });
 
   it("status history line names the agent, or the person whose steer it followed (VE11)", () => {
-    expect(rcaStatusHistoryLine({ at: RCA_T0 + sec(60), status: "testing" })).toBe(
+    expect(rcaStatusHistoryLine({ at: RCA_T0 + sec(60), status: "testing" }, "UTC")).toBe(
       "08:54:20 UTC · Testing (agent)",
     );
     expect(
-      rcaStatusHistoryLine({ at: RCA_T0, status: "ruled_out", steered_by: "a.rao@acme.io" }),
-    ).toBe("08:53:20 UTC · Ruled out (agent · after a.rao@acme.io)");
+      rcaStatusHistoryLine(
+        { at: RCA_T0, status: "ruled_out", steered_by: "a.rao@acme.io" },
+        "Asia/Tokyo",
+      ),
+    ).toBe("17:53:20 GMT+9 · Ruled out (agent · after a.rao@acme.io)");
   });
 
   it("attributes automatic demotion to run end, not to the agent or a responder", () => {
-    const line = rcaStatusHistoryLine({
-      at: RCA_T0,
-      status: "untested",
-      run_ended: true,
-      steered_by: "a.rao@acme.io",
-    });
+    const line = rcaStatusHistoryLine(
+      {
+        at: RCA_T0,
+        status: "untested",
+        run_ended: true,
+        steered_by: "a.rao@acme.io",
+      },
+      "UTC",
+    );
     expect(line).toContain("(run ended)");
     expect(line).not.toContain("agent");
     expect(line).not.toContain("a.rao");
@@ -219,8 +225,8 @@ describe("rcaSummary helpers", () => {
       title: "Logs · checkout_api",
       detail: "2 rows · took 41 ms",
     });
-    expect(rcaUtcRange(RCA_T0, RCA_T0 + sec(60))).toBe("08:53:20–08:54:20 UTC");
-    expect(rcaUtcRange(RCA_T0, undefined)).toBe("");
+    expect(rcaTimeRange(RCA_T0, RCA_T0 + sec(60), "Asia/Tokyo")).toBe("17:53:20–17:54:20 GMT+9");
+    expect(rcaTimeRange(RCA_T0, undefined, "UTC")).toBe("");
   });
 });
 

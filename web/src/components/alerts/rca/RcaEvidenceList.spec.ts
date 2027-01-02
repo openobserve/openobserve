@@ -193,4 +193,14 @@ describe("RcaEvidenceList (03 VE23–VE30)", () => {
     expect(document.activeElement).toBe(wrapper.find('[data-test="rca-unverified"]').element);
     wrapper.unmount();
   });
+
+  it("on the incident page a row says decisive or supporting in words", () => {
+    const wrapper = mount(RcaEvidenceList, {
+      props: { evidence: SEVEN, unverified: [], hypotheses: [], org: "default", boxed: true },
+      global: { plugins: [i18n] },
+    });
+    const rows = wrapper.findAll('[data-test="rca-evidence-entry"]');
+    expect(rows[0].text()).toContain("Decisive");
+    expect(rows[1].text()).toContain("Supporting");
+  });
 });

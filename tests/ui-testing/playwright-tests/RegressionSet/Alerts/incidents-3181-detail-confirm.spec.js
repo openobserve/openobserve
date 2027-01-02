@@ -61,17 +61,18 @@ test.describe('Incident detail: Resolve and Reopen confirm before they act (ENT#
     await expect(pm.incidentsPage.statusAction('Resolve')).toBeVisible({ timeout: 30000 });
 
     await pm.incidentsPage.statusAction('Resolve').click();
-    await pm.incidentsPage.expectConfirmDialog('Resolve incident?');
+    await pm.incidentsPage.expectResolveDialog('Resolve incident?');
     expect(patches, 'opening the Resolve confirm must not send a status change').toHaveLength(0);
-    await pm.incidentsPage.cancelConfirmDialog();
+    await pm.incidentsPage.cancelResolveDialog();
     expect(patches, 'cancelling the Resolve confirm must not send a status change').toHaveLength(0);
     expect(await incidentStatus(page, created.incidentId)).not.toBe('resolved');
 
     const resolved = page.waitForResponse((r) => isIncidentStatusUpdate(r.request(), created.incidentId));
     await pm.incidentsPage.statusAction('Resolve').click();
-    await pm.incidentsPage.acceptConfirmDialog();
+    await pm.incidentsPage.acceptResolveDialog('genuine_defect');
     expect((await resolved).status()).toBe(200);
     expect(patches).toHaveLength(1);
+    expect(JSON.parse(patches[0])).toMatchObject({ status: 'resolved', resolution: { cause: 'genuine_defect' } });
     await expect.poll(() => incidentStatus(page, created.incidentId), { timeout: 15000 }).toBe('resolved');
 
     await expect(pm.incidentsPage.statusAction('Reopen')).toBeVisible({ timeout: 15000 });

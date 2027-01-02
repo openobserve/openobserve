@@ -51,6 +51,8 @@ export interface EventScope {
   // null in the unscoped mode, where k8s_events carries no cluster label.
   cluster: string | null;
   namespaces: string[];
+  /** Read by `eventsSql` only: these objects, and the ones named after them (`api-7d4b9` for `api`). */
+  names?: string[];
 }
 
 export const W_ROW_LIMIT = 20000;
@@ -71,6 +73,14 @@ const clusterTerm = (cluster: string | null) => (cluster ? ` AND k8s_cluster = $
 
 const eventNsFilter = (namespaces: string[]) =>
   namespaces.length ? ` AND ${REGARDING("namespace")} IN (${namespaces.map(q).join(", ")})` : "";
+
+const eventNameFilter = (names: string[] = []) => {
+  const name = REGARDING("name");
+  const terms = names.map(
+    (each) => `${name} = ${q(each)} OR ${name} LIKE ${q(`${each.replace(/[\\%_]/g, "\\$&")}-%`)}`,
+  );
+  return terms.length ? ` AND (${terms.join(" OR ")})` : "";
+};
 
 const eventColumns = () =>
   [
@@ -154,7 +164,11 @@ export function parseEventCounts(
 
 export function eventsSql(scope: EventScope, limit: number, stream: string) {
   return withStreamColumns(stream, () =>
-    eventsQuery(`${clusterTerm(scope.cluster)}${eventNsFilter(scope.namespaces)}`, limit, stream),
+    eventsQuery(
+      `${clusterTerm(scope.cluster)}${eventNsFilter(scope.namespaces)}${eventNameFilter(scope.names)}`,
+      limit,
+      stream,
+    ),
   );
 }
 

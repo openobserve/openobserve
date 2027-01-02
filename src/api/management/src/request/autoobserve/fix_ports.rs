@@ -583,6 +583,7 @@ mod tests {
             resolved_at: None,
             labels: None,
             severity: None,
+            actual_value: None,
         }
     }
 
@@ -620,6 +621,10 @@ mod tests {
             verdict: None,
             resolved_by: None,
             triaged_at: None,
+            resolve_cause: None,
+            resolve_note: None,
+            opening_alert_id: None,
+            repeat_key: None,
         }
     }
 

@@ -189,6 +189,8 @@ export interface AlertRowFilter {
   where?: string;
   /** The same condition as field equalities, when it is only an AND of `field = literal`. */
   fields?: Record<string, string>;
+  /** The field values every row it keeps has, whatever else the condition asks for. */
+  pinned?: Record<string, string>;
   blocked: boolean;
 }
 
@@ -227,6 +229,13 @@ function equalityFields(expr: any): Record<string, string> | null {
   const name = columnName(expr.left);
   const literal = ["single_quote_string", "string", "number"].includes(expr.right?.type);
   return expr.operator === "=" && name && literal ? { [name]: String(expr.right.value) } : null;
+}
+
+/** The `column = literal` parts a row can't pass the WHERE without. */
+function pinnedFields(expr: any): Record<string, string> {
+  return expr?.type === "binary_expr" && expr.operator === "AND"
+    ? { ...pinnedFields(expr.left), ...pinnedFields(expr.right) }
+    : (equalityFields(expr) ?? {});
 }
 
 const isValueAverage = (expr: any): boolean =>
@@ -287,10 +296,13 @@ export async function alertRowFilter(stream: StreamInfo): Promise<AlertRowFilter
   }
   if (wheres.length === 0) return { blocked: false };
   const fields = wheres.length === 1 ? equalityFields(asts[0]) : null;
+  const [first, ...rest] = asts.map(pinnedFields);
+  const shared = Object.entries(first).filter(([k, v]) => rest.every((pins) => pins[k] === v));
   return {
     blocked: false,
     where: wheres.length === 1 ? wheres[0] : wheres.map((w) => `(${w})`).join(" OR "),
     ...(fields ? { fields } : {}),
+    pinned: Object.fromEntries(shared),
   };
 }
 

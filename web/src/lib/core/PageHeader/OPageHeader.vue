@@ -144,7 +144,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             titleMinWidth === 'content' ? 'shrink-0' : titleMinWidth ? 'min-w-40' : '',
           ]"
         >
-          <div class="flex min-w-0 items-center gap-1.5">
+          <div
+            class="flex min-w-0 items-center gap-1.5"
+            :class="[
+              trailInTitle ? 'max-lg:flex-wrap @max-4xl/page:flex-wrap' : '',
+              trailInTitle && wrapBelowXl ? 'max-xl:flex-wrap' : '',
+            ]"
+          >
             <component
               :is="headingTag"
               v-if="titleOverflow === 'visible'"
@@ -185,13 +191,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OIcon name="lock" size="sm" />
               <OTooltip :content="lockedLabel" />
             </span>
+            <slot v-if="trailInTitle" name="title-trail" />
           </div>
           <!-- A page without a subtitle centres its title lower than one with a subtitle. -->
           <OText
             v-if="hasSubtitle()"
             variant="meta"
             as="div"
-            class="-mt-0.5 flex h-5 min-w-0 items-center max-md:hidden"
+            class="flex min-w-0 items-center max-md:hidden"
+            :class="trailInTitle ? 'mt-1 min-h-5' : '-mt-0.5 h-5'"
           >
             <slot name="subtitle">
               <!-- leading-normal (not the meta variant's leading-none): truncate
@@ -205,12 +213,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <!-- Inline content placed immediately after the title block (e.g. a name
            input on create pages). Renders between title text and tabs/actions. -->
         <div
-          v-if="trailBelow && $slots['title-trail']"
+          v-if="trailBelow && !trailInTitle && $slots['title-trail']"
           class="contents min-w-0 items-center gap-2 max-lg:order-1 max-lg:flex max-lg:basis-full max-lg:flex-wrap @max-4xl/page:order-1 @max-4xl/page:flex @max-4xl/page:basis-full @max-4xl/page:flex-wrap"
         >
           <slot name="title-trail" />
         </div>
-        <slot v-else name="title-trail" />
+        <slot v-else-if="!trailInTitle" name="title-trail" />
 
         <!-- A status arrives after paint; while the row wraps it takes width from the title, so the row never wraps or grows for it. One element moved by order keeps an open card open. -->
         <span v-if="statusComponent" :class="statusClass()">
@@ -339,6 +347,8 @@ const props = withDefaults(
     titleMinWidth?: boolean | "content";
     /** In a wrapping row, give the title and its #title-trail 24rem, so the actions wrap below instead of squeezing the trail. */
     trailMinWidth?: boolean;
+    /** Put #title-trail on the title's own line, above the subtitle, instead of beside both. */
+    trailInTitle?: boolean;
     /** In a wrapping row the #title-trail takes its own line under the title, for a trail of several chips. */
     trailBelow?: boolean;
     /** Fold #actions-overflow into the ⋮ menu on every narrow page, not only phones. */
@@ -357,6 +367,7 @@ const props = withDefaults(
     overflowFirst: false,
     titleMinWidth: false,
     trailMinWidth: false,
+    trailInTitle: false,
     trailBelow: false,
     foldNarrow: false,
     wrapBelowXl: false,
@@ -374,12 +385,15 @@ const ownRow = computed(() => props.tabsBelow || !!props.contentSize);
 // Fixed h-15 so h-full slot content (inline tabs, dividers) spans the row; < lg it may wrap.
 // The @page half repeats the max-lg half against the page container: a wide viewport whose content column is narrow collapses the same way.
 const ROW_CLASS =
-  "flex h-15 items-center justify-between gap-4 max-md:gap-x-2 max-lg:h-auto max-lg:min-h-15 max-lg:flex-wrap max-lg:gap-y-1 max-lg:py-1.5 @max-4xl/page:h-auto @max-4xl/page:min-h-15 @max-4xl/page:flex-wrap @max-4xl/page:gap-y-1 @max-4xl/page:py-1.5";
-const rowClass = computed(() =>
+  "flex items-center justify-between gap-4 max-md:gap-x-2 max-lg:h-auto max-lg:min-h-15 max-lg:flex-wrap max-lg:gap-y-1 max-lg:py-1.5 @max-4xl/page:h-auto @max-4xl/page:min-h-15 @max-4xl/page:flex-wrap @max-4xl/page:gap-y-1 @max-4xl/page:py-1.5";
+const rowClass = computed(() => [
+  // A subtitle under a title with its own trail can wrap, so that row grows instead of overlapping.
+  props.trailInTitle ? "min-h-15 py-1.25" : "h-15",
+  ROW_CLASS,
   props.wrapBelowXl
-    ? `${ROW_CLASS} max-xl:h-auto max-xl:min-h-15 max-xl:flex-wrap max-xl:gap-y-1 max-xl:py-1.5`
-    : ROW_CLASS,
-);
+    ? "max-xl:h-auto max-xl:min-h-15 max-xl:flex-wrap max-xl:gap-y-1 max-xl:py-1.5"
+    : "",
+]);
 // Tailwind's `4xl` container width, the `@max-4xl/page` threshold above.
 const PAGE_WRAP_REM = 56;
 

@@ -16,7 +16,7 @@
 import { describe, expect, it } from "vitest";
 import "@/locales";
 import { gt } from "@/types/i18n";
-import { alertNeedsWords } from "./incidentAlertPanel";
+import { alertNeedsWords, firingValueWords, isRowCount } from "./incidentAlertPanel";
 
 describe("incidentAlertPanel", () => {
   it.each([
@@ -91,5 +91,38 @@ describe("incidentAlertPanel", () => {
     ],
   ])("states what %s needs", (_case, alert, words) => {
     expect(alertNeedsWords(gt, alert, "en-US", false)).toBe(words);
+  });
+
+  it.each([
+    ["a count alert", { query_condition: { type: "custom" } }, true],
+    ["an SQL alert", { query_condition: { type: "sql" } }, true],
+    ["an alert with no condition", {}, true],
+    ["an aggregate", { condition: { type: "custom", aggregation: { function: "avg" } } }, false],
+    ["a PromQL alert", { query_condition: { type: "promql" } }, false],
+    ["an SLO burn rate", { query_condition: { type: "slo" } }, false],
+    ["a condition type it does not know", { query_condition: { type: "anomaly" } }, false],
+  ])("%s counts rows: %s", (_case, alert, rows) => {
+    expect(isRowCount(alert)).toBe(rows);
+  });
+
+  it("says 100+ rows only when the check stopped counting at its row cap", () => {
+    const hit = { timestamp: 1, actual_value: 100, value_is_lower_bound: true };
+    expect(firingValueWords(gt, hit, true, "en-US")).toEqual({ value: "100+ rows", capped: true });
+    expect(
+      firingValueWords(gt, { ...hit, actual_value: 37, value_is_lower_bound: false }, true, "en-US")
+        ?.value,
+    ).toBe("37 rows");
+    expect(
+      firingValueWords(
+        gt,
+        { ...hit, actual_value: 17.89, value_is_lower_bound: false },
+        false,
+        "en-US",
+      )?.value,
+    ).toBe("17.89");
+    expect(firingValueWords(gt, { timestamp: 1 }, false, "en-US")).toBeNull();
+    const rule = { timestamp: 1, actual_value: null, rule_value: "0.125" };
+    expect(firingValueWords(gt, rule, false, "en-US")?.value).toBe("0.125");
+    expect(firingValueWords(gt, { ...rule, rule_value: "NaN" }, false, "en-US")).toBeNull();
   });
 });

@@ -13131,7 +13131,6 @@
         "cancelledByChecks": "أُلغي بواسطة {user} في {time} UTC بعد {duration}. اكتمل {done} من {total} فحصًا؛ النتائج الجزئية أدناه ليست حكمًا.",
         "cancelledAtChecks": "أُلغي في {time} UTC بعد {duration}. اكتمل {done} من {total} فحصًا؛ النتائج الجزئية أدناه ليست حكمًا.",
         "loadingReport": "جارٍ تحميل التقرير…",
-        "readFullReport": "اقرأ التقرير الكامل في علامة التبويب التقرير",
         "reportLoadFailedTitle": "تعذّر تحميل التقرير",
         "reportAfterRunText": "لا يزال الوكيل يفحص. تظهر خطواته في سلسلة التحقيق ضمن علامة التبويب تحليل الحادث فور حدوثها.",
         "noReportTitle": "لا يوجد تقرير لهذا التشغيل",

@@ -85,6 +85,15 @@ describe("kubernetesEvents SQL", () => {
     expect(sql).not.toContain("body_object_type = 'Warning'");
   });
 
+  it("narrows to the named objects and the ones named after them", () => {
+    const sql = eventsSql({ ...scope, names: ["api", "o'b_1"] }, 200, STREAM);
+    const name = "json_get_str(body_object_regarding,'name')";
+    expect(sql).toContain(
+      `AND (${name} = 'api' OR ${name} LIKE 'api-%' OR ${name} = 'o''b_1' OR ${name} LIKE 'o''b\\_1-%')`,
+    );
+    expect(eventsSql({ ...scope, names: [] }, 200, STREAM)).toBe(eventsSql(scope, 200, STREAM));
+  });
+
   it("drops the cluster term in the unscoped mode", () => {
     expect(eventsSql({ cluster: null, namespaces: [] }, 1000, STREAM)).not.toContain("k8s_cluster");
   });

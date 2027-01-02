@@ -10,6 +10,7 @@ export class IncidentsPage {
     this.confirmDialogRoot = '[data-test="confirm-dialog-provider"]';
     this.confirmDialogPrimary = '[data-test="o-dialog-primary-btn"]';
     this.confirmDialogSecondary = '[data-test="o-dialog-secondary-btn"]';
+    this.resolveDialogRoot = '[data-test="incident-resolve-dialog"]';
   }
 
   statusTab(status) {
@@ -103,7 +104,8 @@ export class IncidentsPage {
   }
 
   async openIncidentRow(rowText) {
-    await this._incidentRow(rowText).first().click();
+    // The row's other cells hold controls of their own, so open it by its title.
+    await this._incidentRow(rowText).first().locator('[data-test="incident-list-title-link"]').click();
   }
 
   async expectMutedBanner(prefix) {
@@ -120,9 +122,33 @@ export class IncidentsPage {
     await this.page.goto(`${base}/web/incidents/${incidentId}?org_identifier=${org}`);
   }
 
-  // The detail drawer's Resolve/Reopen buttons carry no data-test.
   statusAction(label) {
-    return this.page.getByRole('button', { name: label, exact: true }).first();
+    return this.page.locator(`[data-test="incident-detail-${label.toLowerCase()}"]`);
+  }
+
+  resolveDialog() {
+    return this.page.locator(this.resolveDialogRoot);
+  }
+
+  async expectResolveDialog(title) {
+    await expect(this.resolveDialog()).toBeVisible({ timeout: 10000 });
+    await expect(this.resolveDialog()).toContainText(title);
+  }
+
+  async cancelResolveDialog() {
+    await this.resolveDialog().locator(this.confirmDialogSecondary).click();
+    await expect(this.resolveDialog()).toBeHidden({ timeout: 10000 });
+  }
+
+  /** The dialog resolves only with a cause, which goes along in the same request. */
+  async acceptResolveDialog(cause) {
+    const primary = this.resolveDialog().locator(this.confirmDialogPrimary);
+    await expect(primary).toBeDisabled();
+    await this.page.locator('[data-test="incident-resolve-cause-trigger"]').click();
+    await this.page.locator(`[data-test="incident-resolve-cause-option"][data-test-value="${cause}"]`).click();
+    await expect(primary).toBeEnabled();
+    await primary.click();
+    await expect(this.resolveDialog()).toBeHidden({ timeout: 10000 });
   }
 
   confirmDialog() {
