@@ -251,6 +251,21 @@
           <OTooltip :content="t('oncall.unsnoozeHint')" />
           <OIcon name="notifications-active" size="sm" />{{ t("oncall.unsnooze") }}
         </OButton>
+        <span v-else-if="canSnooze && inlineVerbs && escalation?.exhausted" class="inline-flex">
+          <OButton
+            variant="outline"
+            size="sm"
+            :loading="snoozing"
+            disabled
+            focusable-unavailable
+            icon-right="expand-more"
+            data-test="oncall-response-snooze-btn"
+          >
+            <OIcon name="alarm" size="sm" />{{ t("oncall.snooze") }}
+            <template #unavailable-reason>{{ t("oncall.snoozeExhausted") }}</template>
+          </OButton>
+          <OTooltip :content="t('oncall.snoozeExhausted')" />
+        </span>
         <ODropdown v-else-if="canSnooze && inlineVerbs">
           <template #trigger>
             <OButton
@@ -365,6 +380,14 @@
           @select="unsnoozeRecord"
         >
           {{ t("oncall.unsnooze") }}
+        </ODropdownItem>
+        <ODropdownItem
+          v-else-if="canSnooze && escalation?.exhausted"
+          icon-left="alarm"
+          disabled
+          data-test="oncall-response-snooze-btn-menu"
+        >
+          {{ t("oncall.snoozeNobodyLeft") }}
         </ODropdownItem>
         <ODropdownGroup v-else-if="canSnooze" :label="t('oncall.snoozeFor')">
           <ODropdownItem

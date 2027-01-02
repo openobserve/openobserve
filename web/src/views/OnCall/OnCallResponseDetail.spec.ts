@@ -893,6 +893,49 @@ describe("OnCallResponseDetail", () => {
     );
   });
 
+  it("shows the server's sentence when it refuses a snooze", async () => {
+    const wrapper = await renderWith();
+    service.snoozeResponse.mockRejectedValue({
+      response: { data: { message: "nobody is left to page" } },
+    });
+
+    await wrapper.find('[data-test="oncall-response-snooze-30"]').trigger("click");
+    await flushPromises();
+
+    expect(toastSpy).toHaveBeenCalledWith({ variant: "error", message: "nobody is left to page" });
+  });
+
+  describe("once the ladder is finished", () => {
+    beforeEach(() => {
+      service.escalationProgress.mockResolvedValue(
+        axiosReply({ fired: [], next_targets: [], next_at: null, exhausted: true }),
+      );
+    });
+
+    it("keeps Snooze focusable, says why it is off, and offers no durations", async () => {
+      service.getResponse.mockResolvedValue(axiosReply({ response: record(), events: [] }));
+      const wrapper = mount(OnCallResponseDetail, {
+        global: { plugins: [i18n, store], stubs: { ...stubs, OButton: false } },
+      });
+      await flushPromises();
+
+      const snooze = wrapper.find('[data-test="oncall-response-snooze-btn"]');
+      expect(snooze.attributes("disabled")).toBeUndefined();
+      expect(snooze.attributes("aria-disabled")).toBe("true");
+      const reason = wrapper.find(`[id="${snooze.attributes("aria-describedby")}"]`);
+      expect(reason.text()).toBe("Nobody is left to page, so there is nothing to snooze.");
+      expect(wrapper.find('[data-test="oncall-response-snooze-30"]').exists()).toBe(false);
+    });
+
+    it("still offers Unsnooze on a snoozed page", async () => {
+      const wrapper = await renderWith({ snoozed_until: (Date.now() + 30 * 60_000) * 1000 });
+
+      const unsnooze = wrapper.find('[data-test="oncall-response-unsnooze-btn"]');
+      expect(unsnooze.attributes("disabled")).toBeUndefined();
+      expect(wrapper.find('[data-test="oncall-response-snooze-btn"]').exists()).toBe(false);
+    });
+  });
+
   /// A snoozed page is quiet but still nobody's. The banner is the only thing
   /// on screen saying so, so it has to be there — and has to go once the
   /// snooze lapses and the ladder is running again.
@@ -1861,6 +1904,18 @@ describe("OnCallResponseDetail — what the payload already knew", () => {
       const item = wrapper.find('[data-test="oncall-response-escalate-btn-menu"]');
       expect(item.attributes("disabled")).toBeDefined();
       expect(item.text()).toContain("nobody left to page");
+    });
+
+    it("folds the durations into one item that says why snooze is unavailable", async () => {
+      service.escalationProgress.mockResolvedValue(
+        axiosReply({ fired: [], next_targets: [], next_at: null, exhausted: true }),
+      );
+      const wrapper = await renderWith();
+
+      const items = wrapper.findAll('[data-test^="oncall-response-snooze-"]');
+      expect(items).toHaveLength(1);
+      expect(items[0].attributes("disabled")).toBeDefined();
+      expect(items[0].text()).toBe("Snooze · nobody left to page");
     });
 
     it("drops the menu when a closed page is already tied to an incident", async () => {

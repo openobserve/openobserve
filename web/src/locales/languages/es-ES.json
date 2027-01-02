@@ -29914,6 +29914,7 @@
   },
   "oncall": {
     "escalateNobodyLeft": "Escalar · no queda nadie a quien avisar",
+    "snoozeNobodyLeft": "Silenciar · no queda nadie a quien avisar",
     "myNeedsYouTitle": "Te necesita ahora",
     "myHistoryTitle": "Historial",
     "myDeliveriesStatus": "Estado",
@@ -30001,6 +30002,7 @@
     "ladderIn": "en {duration}",
     "ladderImminent": "en cualquier momento",
     "ladderExhausted": "La escalada se ha agotado. Nadie reconoció el aviso y ya no queda nadie a quien escalar.",
+    "snoozeExhausted": "No queda nadie a quien avisar, así que no hay nada que silenciar.",
     "escalationAckedIn": "reconocido en {duration}",
     "escalationSnoozedUntil": "Silenciado hasta {time}",
     "channelUndeliverable": "{channel} no tiene ningún proveedor detrás — no se envía nada",
@@ -31104,6 +31106,7 @@
     "mineTeamsLoadFailed": "No se pudieron cargar tus equipos",
     "myDeliveriesLoadFailed": "No se pudo cargar lo que se te envió",
     "bulkSnoozeNoTeam": "Sin posponer: {count} sin equipo. Pásalos antes a un equipo. | Sin posponer: {count} sin equipo. Pásalos antes a un equipo.",
+    "bulkSnoozeNobodyLeft": "Sin posponer: {count}, porque no queda nadie a quien avisar | Sin posponer: {count}, porque no queda nadie a quien avisar",
     "exhaustedBanner": "Nadie respondió. Todos los pasos se ejecutaron antes de las {time}. Confírmalo para hacerte cargo o pásalo a otra persona.",
     "holdBanner": "El triaje de IA revisa primero · aviso en {n} s como máximo",
     "pageNow": "Avisar ahora",

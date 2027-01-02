@@ -3796,7 +3796,11 @@ pub async fn unacknowledge_response(
         ("response_id" = String, Path, description = "Response record ID"),
     ),
     request_body(content = SnoozeRequest, content_type = "application/json"),
-    responses((status = 200, description = "Success", content_type = "application/json", body = config::meta::oncall::Response)),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = config::meta::oncall::Response),
+        (status = 400, description = "Minutes out of range, page resolved or without a team, or nobody left to page", content_type = "application/json", body = Object),
+        (status = 404, description = "No such record", content_type = "application/json", body = Object),
+    ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "OnCall", "operation": "create"})),
         ("x-o2-mcp" = json!({"enabled": false}))

@@ -757,11 +757,7 @@ pub fn plan(steps: &[LadderStep], elapsed_micros: i64, already_notified: &[i64])
 
 // ── A rung that woke nobody (03 §9) ──────────────────────────────────────────
 
-/// How many times one rung is sent again when every channel errored.
-///
-/// Four, which with the backoff below is about seven and a half minutes. Long
-/// enough to sit out an SMTP restart or a DNS blip, short enough that a
-/// provider which is genuinely gone does not hold the ladder still.
+/// How many times one rung is tried: enough to outlast a blip without holding the ladder still.
 pub const MAX_TRANSPORT_ATTEMPTS: u32 = 4;
 
 /// The wait before the first re-send of a rung the transport lost.
@@ -771,9 +767,8 @@ pub const MAX_TRANSPORT_ATTEMPTS: u32 = 4;
 /// every recipient has spent its own budget.
 pub const TRANSPORT_BACKOFF_MICROS: i64 = 30 * 1_000_000;
 
-/// The longest this backs off. Beyond four minutes a re-send stops being a
-/// retry and starts being a second ladder running at its own pace.
-pub const MAX_TRANSPORT_BACKOFF_MICROS: i64 = 4 * MICROS_PER_MINUTE;
+/// The longest this backs off: the wait before the fourth and last try.
+pub const MAX_TRANSPORT_BACKOFF_MICROS: i64 = 2 * MICROS_PER_MINUTE;
 
 /// What one rung's dispatch achieved, as far as the ladder is concerned.
 ///
@@ -823,28 +818,20 @@ pub enum PageContact {
     NoSteps,
 }
 
-/// How long to wait before sending a lost rung again: 30 s → 1 m → 2 m → 4 m.
-/// Doubling, because the fourth failure means something the first did not — the
-/// first is a blip, the fourth is an outage.
+/// How long to wait before sending a lost rung again: 30 s → 1 m → 2 m.
 fn transport_backoff_micros(attempts_made: u32) -> i64 {
     TRANSPORT_BACKOFF_MICROS
         .saturating_mul(1i64 << attempts_made.min(16))
         .min(MAX_TRANSPORT_BACKOFF_MICROS)
 }
 
-/// What the ladder does next, from what the rung achieved and how many times
-/// the transport has already lost it.
-///
-/// Only [`RungOutcome::NoRecipients`] consumes the ladder without pausing.
-/// Applying §9's "advance immediately" to a transport failure too is what let
-/// thirty seconds of SMTP retire a P1: every rung read as sent, `elapsed`
-/// walked forward inside one tick, and the record wrote its own "nobody
-/// acknowledged" eleven seconds after it opened.
+/// The ladder's next move; the try that spends the budget gives the rung up at once. [pure]
 pub fn after_rung(outcome: RungOutcome, attempts_made: u32, now: i64) -> AfterRung {
     match outcome {
         RungOutcome::Reached => AfterRung::NextRung,
         RungOutcome::NoRecipients => AfterRung::AdvanceNow,
-        RungOutcome::DeliveryFailed if attempts_made >= MAX_TRANSPORT_ATTEMPTS => {
+        // `>=`, not `==`: an older version stored counts up to the whole budget.
+        RungOutcome::DeliveryFailed if attempts_made >= MAX_TRANSPORT_ATTEMPTS - 1 => {
             AfterRung::GiveUpRung
         }
         RungOutcome::DeliveryFailed => AfterRung::RetryRung {
@@ -1877,33 +1864,28 @@ mod tests {
         );
     }
 
-    /// It has to end. Four attempts of a doubling backoff is about seven and a
-    /// half minutes; after that the rung is given up and the ladder carries on
-    /// at its configured pace, on to `Exhausted`. A dead provider must land
-    /// somewhere honest, not loop.
+    /// The fourth failed try gives the rung up at once, and so does a stored count past the budget.
     #[test]
     fn test_a_dead_transport_gives_the_rung_up_rather_than_retrying_forever() {
         let now = 5_000;
-        let mut at = now;
-        for attempt in 0..MAX_TRANSPORT_ATTEMPTS {
-            match after_rung(RungOutcome::DeliveryFailed, attempt, at) {
-                AfterRung::RetryRung { at: next, attempts } => {
-                    assert_eq!(attempts, attempt + 1);
-                    assert!(next > at, "each attempt is later than the last");
-                    at = next;
-                }
-                other => panic!("attempt {attempt} gave up early: {other:?}"),
-            }
+        let retry = |wait, attempts| AfterRung::RetryRung {
+            at: now + wait,
+            attempts,
+        };
+        for (attempts_made, want) in [
+            (0, retry(30 * 1_000_000, 1)),
+            (1, retry(MIN, 2)),
+            (2, retry(2 * MIN, 3)),
+            (3, AfterRung::GiveUpRung),
+            (4, AfterRung::GiveUpRung),
+            (u32::MAX, AfterRung::GiveUpRung),
+        ] {
+            assert_eq!(
+                after_rung(RungOutcome::DeliveryFailed, attempts_made, now),
+                want,
+                "{attempts_made} tries already lost"
+            );
         }
-        assert!(
-            at - now <= 10 * MICROS_PER_MINUTE,
-            "the whole budget is minutes, not hours: {}us",
-            at - now
-        );
-        assert_eq!(
-            after_rung(RungOutcome::DeliveryFailed, MAX_TRANSPORT_ATTEMPTS, at),
-            AfterRung::GiveUpRung
-        );
 
         // And giving up still costs the ladder exactly one rung per tick.
         let p1 = steps(AlertPriority::P1);
@@ -1911,25 +1893,22 @@ mod tests {
             &p1,
             &[],
             RungOutcome::DeliveryFailed,
-            MAX_TRANSPORT_ATTEMPTS,
-            at,
+            MAX_TRANSPORT_ATTEMPTS - 1,
+            now,
         );
         assert_eq!(sent, vec![0]);
         assert_eq!(ended, Some(AfterRung::GiveUpRung));
     }
 
-    /// 30 s → 1 m → 2 m → 4 m, and no further. The doubling is the point, and
-    /// the cap is what stops a retry becoming a second ladder.
     #[test]
     fn test_the_backoff_doubles_and_is_capped() {
-        let waits: Vec<i64> = (0..6).map(transport_backoff_micros).collect();
+        let waits: Vec<i64> = (0..5).map(transport_backoff_micros).collect();
         assert_eq!(
             waits,
             vec![
                 30 * 1_000_000,
                 MICROS_PER_MINUTE,
                 2 * MICROS_PER_MINUTE,
-                MAX_TRANSPORT_BACKOFF_MICROS,
                 MAX_TRANSPORT_BACKOFF_MICROS,
                 MAX_TRANSPORT_BACKOFF_MICROS,
             ]

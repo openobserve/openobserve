@@ -29914,6 +29914,7 @@
   },
   "oncall": {
     "escalateNobodyLeft": "Escalatie · niemand meer om op te roepen",
+    "snoozeNobodyLeft": "Uitstellen · niemand meer om op te roepen",
     "myNeedsYouTitle": "Heeft je nu nodig",
     "myHistoryTitle": "Geschiedenis",
     "myDeliveriesStatus": "Status",
@@ -30001,6 +30002,7 @@
     "ladderIn": "over {duration}",
     "ladderImminent": "elk moment nu",
     "ladderExhausted": "De ladder is ten einde. Niemand heeft dit bevestigd en er is niemand meer over om naar te escaleren.",
+    "snoozeExhausted": "Er is niemand meer om op te roepen, dus er valt niets uit te stellen.",
     "escalationAckedIn": "bevestigd in {duration}",
     "escalationSnoozedUntil": "Gepauzeerd tot {time}",
     "channelUndeliverable": "{channel} heeft geen provider erachter — er wordt niets verzonden.",
@@ -31104,6 +31106,7 @@
     "mineTeamsLoadFailed": "Kon je teams niet laden",
     "myDeliveriesLoadFailed": "Kon niet laden wat naar je is verzonden",
     "bulkSnoozeNoTeam": "Niet gesnoozd: {count} zonder team. Draag ze eerst over aan een team. | Niet gesnoozd: {count} zonder team. Draag ze eerst over aan een team.",
+    "bulkSnoozeNobodyLeft": "Niet gesnoozd: {count}, omdat er niemand meer is om op te roepen | Niet gesnoozd: {count}, omdat er niemand meer is om op te roepen",
     "exhaustedBanner": "Niemand reageerde. Alle stappen zijn uitgevoerd vóór {time}. Bevestig om hem over te nemen, of draag hem over.",
     "holdBanner": "AI-triage controleert eerst · oproep binnen {n} s",
     "pageNow": "Nu oproepen",

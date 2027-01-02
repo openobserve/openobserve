@@ -29909,6 +29909,7 @@
   },
   "oncall": {
     "escalateNobodyLeft": "升級 · 沒有可呼叫的對象",
+    "snoozeNobodyLeft": "暫緩 · 沒有可呼叫的對象",
     "myNeedsYouTitle": "現在需要你",
     "myHistoryTitle": "歷史記錄",
     "myDeliveriesStatus": "狀態",
@@ -29996,6 +29997,7 @@
     "ladderIn": "{duration} 後",
     "ladderImminent": "隨時可能",
     "ladderExhausted": "升級階梯已到盡頭。無人確認，也沒有其他可升級的對象。",
+    "snoozeExhausted": "已沒有可呼叫的對象，因此沒有可暫緩的內容。",
     "escalationAckedIn": "{duration} 後已確認",
     "escalationSnoozedUntil": "已暫停至 {time}",
     "channelUndeliverable": "{channel} 沒有對應的提供者 — 不會傳送任何通知",
@@ -31099,6 +31101,7 @@
     "mineTeamsLoadFailed": "無法載入你的團隊",
     "myDeliveriesLoadFailed": "無法載入傳送給你的內容",
     "bulkSnoozeNoTeam": "{count} 個沒有團隊的呼叫未暫停。請先轉交給團隊。 | {count} 個沒有團隊的呼叫未暫停。請先轉交給團隊。",
+    "bulkSnoozeNobodyLeft": "{count} 個已沒有可呼叫對象的呼叫未暫停 | {count} 個已沒有可呼叫對象的呼叫未暫停",
     "exhaustedBanner": "無人回應。所有層級已在 {time} 前執行完畢。確認以接手，或轉交他人。",
     "holdBanner": "AI 分診正在先行檢查 · {n} 秒內呼叫",
     "pageNow": "立即呼叫",

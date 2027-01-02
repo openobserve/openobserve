@@ -29914,6 +29914,7 @@
   },
   "oncall": {
     "escalateNobodyLeft": "Escalar · ninguém para acionar",
+    "snoozeNobodyLeft": "Adiar · ninguém para acionar",
     "myNeedsYouTitle": "Precisa de si agora",
     "myHistoryTitle": "Histórico",
     "myDeliveriesStatus": "Estado",
@@ -30001,6 +30002,7 @@
     "ladderIn": "em {duration}",
     "ladderImminent": "a qualquer momento",
     "ladderExhausted": "A escada de escalonamento está esgotada. Ninguém reconheceu e não resta ninguém para quem escalonar.",
+    "snoozeExhausted": "Não resta ninguém para acionar, por isso não há nada para adiar.",
     "escalationAckedIn": "reconhecido em {duration}",
     "escalationSnoozedUntil": "Silenciado até {time}",
     "channelUndeliverable": "{channel} não tem um fornecedor por trás — nada é enviado",
@@ -31104,6 +31106,7 @@
     "mineTeamsLoadFailed": "Não foi possível carregar as suas equipas",
     "myDeliveriesLoadFailed": "Não foi possível carregar o que lhe foi enviado",
     "bulkSnoozeNoTeam": "Não adiados: {count} sem equipa. Passe-os primeiro a uma equipa. | Não adiados: {count} sem equipa. Passe-os primeiro a uma equipa.",
+    "bulkSnoozeNobodyLeft": "Não adiados: {count}, porque não resta ninguém para acionar | Não adiados: {count}, porque não resta ninguém para acionar",
     "exhaustedBanner": "Ninguém respondeu. Todas as etapas foram executadas até às {time}. Confirme para o assumir ou passe-o a outra pessoa.",
     "holdBanner": "A triagem por IA verifica primeiro · acionamento dentro de {n} s",
     "pageNow": "Acionar agora",

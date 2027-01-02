@@ -29914,6 +29914,7 @@
   },
   "oncall": {
     "escalateNobodyLeft": "Leo thang · không còn ai để gọi trực",
+    "snoozeNobodyLeft": "Tạm hoãn · không còn ai để gọi trực",
     "myNeedsYouTitle": "Cần bạn ngay bây giờ",
     "myHistoryTitle": "Lịch sử",
     "myDeliveriesStatus": "Trạng thái",
@@ -30001,6 +30002,7 @@
     "ladderIn": "sau {duration}",
     "ladderImminent": "bất cứ lúc nào",
     "ladderExhausted": "Thang leo thang đã kết thúc. Không ai xác nhận, và không còn ai để leo thang tới.",
+    "snoozeExhausted": "Không còn ai để gọi trực, nên không có gì để tạm hoãn.",
     "escalationAckedIn": "xác nhận sau {duration}",
     "escalationSnoozedUntil": "Tạm hoãn đến {time}",
     "channelUndeliverable": "{channel} không có nhà cung cấp phía sau — không có gì được gửi",
@@ -31104,6 +31106,7 @@
     "mineTeamsLoadFailed": "Không thể tải các nhóm của bạn",
     "myDeliveriesLoadFailed": "Không thể tải những gì đã gửi cho bạn",
     "bulkSnoozeNoTeam": "{count} thông báo trực không có nhóm nên chưa tạm hoãn. Hãy bàn giao cho một nhóm trước. | {count} thông báo trực không có nhóm nên chưa tạm hoãn. Hãy bàn giao cho một nhóm trước.",
+    "bulkSnoozeNobodyLeft": "{count} thông báo trực không còn ai để gọi nên chưa tạm hoãn | {count} thông báo trực không còn ai để gọi nên chưa tạm hoãn",
     "exhaustedBanner": "Không ai phản hồi. Mọi bậc đã chạy xong lúc {time}. Xác nhận để nhận xử lý, hoặc bàn giao.",
     "holdBanner": "AI đang phân loại trước · gửi thông báo trong vòng {n} giây",
     "pageNow": "Gửi ngay",

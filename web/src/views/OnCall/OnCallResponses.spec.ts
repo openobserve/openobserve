@@ -225,8 +225,9 @@ const stubs = {
   OPopover: { name: "OPopover", template: "<div><slot name='trigger' /><slot /></div>" },
   ODropdownItem: {
     name: "ODropdownItem",
+    props: ["disabled"],
     emits: ["select"],
-    template: "<button @click=\"$emit('select')\"><slot /></button>",
+    template: `<button :disabled="disabled" @click="$emit('select')"><slot /></button>`,
   },
   // Stubbed like the rest of the family: unstubbed they pull reka-ui into every
   // row's action cell, which pushed several mounts past the 5s test timeout.
@@ -1021,6 +1022,72 @@ describe("OnCallResponses", () => {
         .element.closest(".justify-center")!;
       expect(cell).not.toBeNull();
       expect(cell.querySelectorAll(":scope > span.size-8[aria-hidden='true']").length).toBe(0);
+    });
+
+    /// The record's own flag answers for a row past the progress cap.
+    it.each([
+      [
+        "the ladder's progress",
+        null,
+        { fired: [], next_targets: [], next_at: null, exhausted: true },
+      ],
+      ["the record's flag when no progress was read", 1, undefined],
+    ])("offers one disabled snooze item, going by %s", async (_name, exhausted_at, progress) => {
+      answerProgress(() => progress);
+      const wrapper = await withPages([page({ exhausted_at })]);
+
+      const items = wrapper.findAll('[data-test^="oncall-row-snooze-"]');
+      expect(items).toHaveLength(1);
+      expect(items[0].attributes("disabled")).toBeDefined();
+      expect(items[0].text()).toBe("Snooze · nobody left to page");
+    });
+
+    it("keeps snooze while one firing of the row still has somebody to page", async () => {
+      answerProgress((id) => ({
+        fired: [],
+        next_targets: [],
+        next_at: null,
+        exhausted: id === "a",
+      }));
+      const wrapper = await withPages([page({ id: "a" }), page({ id: "b" })]);
+
+      expect(wrapper.find('[data-test^="oncall-row-snooze-"]').attributes("disabled")).toBe(
+        undefined,
+      );
+    });
+
+    it("shows the server's sentence when a row's snooze is refused", async () => {
+      const wrapper = await withPages([page({ id: "a" }), page({ id: "b" })]);
+      service.snoozeResponse.mockImplementation(async ({ response_id }) => {
+        if (response_id === "a") {
+          throw { response: { data: { message: "nobody is left to page" } } };
+        }
+        return axiosReply({});
+      });
+      vi.mocked(toast).mockClear();
+
+      await wrapper.find('[data-test^="oncall-row-snooze-"]').trigger("click");
+      await flushPromises();
+
+      expect(vi.mocked(toast).mock.calls).toEqual([
+        [{ variant: "error", message: "nobody is left to page" }],
+      ]);
+    });
+
+    it("snoozes only the firing of a mixed row that still has a step left", async () => {
+      answerProgress((id) => ({
+        fired: [],
+        next_targets: [],
+        next_at: null,
+        exhausted: id === "a",
+      }));
+      const wrapper = await withPages([page({ id: "a" }), page({ id: "b" })]);
+      service.snoozeResponse.mockResolvedValue(axiosReply({}));
+
+      await wrapper.find('[data-test^="oncall-row-snooze-"]').trigger("click");
+      await flushPromises();
+
+      expect(service.snoozeResponse.mock.calls.map(([call]) => call.response_id)).toEqual(["b"]);
     });
 
     /// Snoozing only makes sense while the ladder is still climbing, so a
@@ -2245,6 +2312,39 @@ describe("OnCallResponses", () => {
         variant: "warning",
         message: "1 page has no team, so it was not snoozed. Hand it off to a team first.",
       });
+    });
+
+    it("leaves a finished page out of a bulk snooze, counting a teamless one only as teamless", async () => {
+      answerProgress((id) => ({
+        fired: [],
+        next_targets: [],
+        next_at: null,
+        exhausted: id !== "a",
+      }));
+      service.snoozeResponse.mockResolvedValue(axiosReply({}));
+      const wrapper = await withPages([
+        page({ id: "a" }),
+        page({ id: "b" }, "al_done"),
+        page({ id: "c", team_id: null }, "al_pay"),
+      ]);
+      vi.mocked(toast).mockClear();
+
+      wrapper
+        .findComponent({ name: "OTable" })
+        .vm.$emit("update:selectedIds", ["alert:al_ckt", "alert:al_done", "alert:al_pay"]);
+      await flushPromises();
+      await wrapper.find('[data-test="oncall-bulk-snooze-30"]').trigger("click");
+      await flushPromises();
+
+      expect(service.snoozeResponse.mock.calls.map(([call]) => call.response_id)).toEqual(["a"]);
+      const warnings = vi
+        .mocked(toast)
+        .mock.calls.map(([shown]) => shown)
+        .filter((shown) => shown.variant === "warning");
+      expect(warnings.map((shown) => shown.message)).toEqual([
+        "1 page has no team, so it was not snoozed. Hand it off to a team first.",
+        "1 page has nobody left to page, so it was not snoozed",
+      ]);
     });
 
     it("snoozes nothing when every selected page has no team", async () => {

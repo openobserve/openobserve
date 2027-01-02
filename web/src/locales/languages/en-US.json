@@ -29912,6 +29912,7 @@
   },
   "oncall": {
     "escalateNobodyLeft": "Escalate · nobody left to page",
+    "snoozeNobodyLeft": "Snooze · nobody left to page",
     "myNeedsYouTitle": "Needs you now",
     "myHistoryTitle": "History",
     "myDeliveriesStatus": "Status",
@@ -29999,6 +30000,7 @@
     "ladderIn": "in {duration}",
     "ladderImminent": "any moment now",
     "ladderExhausted": "The ladder is finished. Nobody acknowledged, and there is nobody left to escalate to.",
+    "snoozeExhausted": "Nobody is left to page, so there is nothing to snooze.",
     "escalationAckedIn": "acked in {duration}",
     "escalationSnoozedUntil": "Snoozed until {time}",
     "channelUndeliverable": "{channel} has no provider behind it — nothing is sent",
@@ -31102,6 +31104,7 @@
     "mineTeamsLoadFailed": "Could not load your teams",
     "myDeliveriesLoadFailed": "Could not load what was sent to you",
     "bulkSnoozeNoTeam": "{count} page has no team, so it was not snoozed. Hand it off to a team first. | {count} pages have no team, so they were not snoozed. Hand them off to a team first.",
+    "bulkSnoozeNobodyLeft": "{count} page has nobody left to page, so it was not snoozed | {count} pages have nobody left to page, so they were not snoozed",
     "exhaustedBanner": "Nobody answered. Every step ran by {time}. Acknowledge to take it, or hand it off.",
     "holdBanner": "AI triage is checking first · paging within {n}s",
     "pageNow": "Page now",

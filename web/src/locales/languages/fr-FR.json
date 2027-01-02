@@ -29914,6 +29914,7 @@
   },
   "oncall": {
     "escalateNobodyLeft": "Escalade · plus personne à notifier",
+    "snoozeNobodyLeft": "Mettre en pause · plus personne à notifier",
     "myNeedsYouTitle": "Nécessite votre attention",
     "myHistoryTitle": "Historique",
     "myDeliveriesStatus": "Statut",
@@ -30001,6 +30002,7 @@
     "ladderIn": "dans {duration}",
     "ladderImminent": "à tout moment",
     "ladderExhausted": "La séquence d'escalade est terminée. Personne n'a acquitté et il ne reste plus personne à qui la transmettre.",
+    "snoozeExhausted": "Il ne reste plus personne à notifier, il n'y a donc rien à mettre en pause.",
     "escalationAckedIn": "acquitté en {duration}",
     "escalationSnoozedUntil": "En pause jusqu'à {time}",
     "channelUndeliverable": "{channel} ne dispose d'aucun fournisseur — rien n'est envoyé.",
@@ -31104,6 +31106,7 @@
     "mineTeamsLoadFailed": "Impossible de charger vos équipes",
     "myDeliveriesLoadFailed": "Impossible de charger ce qui vous a été envoyé",
     "bulkSnoozeNoTeam": "{count} notification sans équipe n'a pas été mise en pause. Transférez-la d'abord à une équipe. | {count} notifications sans équipe n'ont pas été mises en pause. Transférez-les d'abord à une équipe.",
+    "bulkSnoozeNobodyLeft": "{count} notification n'a pas été mise en pause, car il ne reste plus personne à notifier | {count} notifications n'ont pas été mises en pause, car il ne reste plus personne à notifier",
     "exhaustedBanner": "Personne n'a répondu. Toutes les étapes ont été exécutées avant {time}. Acquittez-la pour la prendre en charge, ou transférez-la.",
     "holdBanner": "Le triage IA vérifie d'abord · notification d'ici {n} s au plus",
     "pageNow": "Notifier maintenant",

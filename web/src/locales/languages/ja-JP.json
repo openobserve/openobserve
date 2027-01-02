@@ -29914,6 +29914,7 @@
   },
   "oncall": {
     "escalateNobodyLeft": "エスカレーション · 呼び出せる人がいません",
+    "snoozeNobodyLeft": "スヌーズ · 呼び出せる人がいません",
     "myNeedsYouTitle": "対応が必要です",
     "myHistoryTitle": "履歴",
     "myDeliveriesStatus": "ステータス",
@@ -30001,6 +30002,7 @@
     "ladderIn": "{duration}後",
     "ladderImminent": "もうすぐ",
     "ladderExhausted": "エスカレーションラダーが終了しました。誰も確認しておらず、エスカレーション先も残っていません。",
+    "snoozeExhausted": "呼び出せる人が残っていないため、スヌーズするものがありません。",
     "escalationAckedIn": "{duration}で確認",
     "escalationSnoozedUntil": "{time} までスヌーズ",
     "channelUndeliverable": "{channel} にはプロバイダーが設定されていないため、送信されません",
@@ -31104,6 +31106,7 @@
     "mineTeamsLoadFailed": "あなたのチームを読み込めませんでした",
     "myDeliveriesLoadFailed": "あなたに送信された内容を読み込めませんでした",
     "bulkSnoozeNoTeam": "チームのない {count} 件はスヌーズしませんでした。先にチームへ引き継いでください。 | チームのない {count} 件はスヌーズしませんでした。先にチームへ引き継いでください。",
+    "bulkSnoozeNobodyLeft": "呼び出せる人が残っていない {count} 件はスヌーズしませんでした | 呼び出せる人が残っていない {count} 件はスヌーズしませんでした",
     "exhaustedBanner": "誰も応答しませんでした。{time} までにすべての段階が実行されました。確認して引き受けるか、引き継いでください。",
     "holdBanner": "AI トリアージが先に確認中 · {n} 秒以内に呼び出し",
     "pageNow": "今すぐ呼び出す",
