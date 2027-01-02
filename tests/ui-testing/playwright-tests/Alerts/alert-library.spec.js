@@ -278,7 +278,7 @@ test.describe('Alert Library', () => {
   test('selecting a card does not move the grid', async () => {
     await lib.openViaUrl();
     await lib.expectCardVisible(entries[0].id);
-    const before = await lib.gridBox();
+    const before = await lib.settledGridBox();
 
     await lib.selectCard(entries[0].id);
     await lib.expectSelectionBarVisible();

@@ -380,6 +380,24 @@ export class AlertLibraryPage {
   async expectRailVisible() { await expect(this.page.locator(this.l.rail)).toBeVisible(); }
   async expectRailAbsent() { await expect(this.page.locator(this.l.rail)).toHaveCount(0); }
   async gridBox() { return this.page.locator(this.l.grid).boundingBox(); }
+
+  // The toolbar fills in after the first card shows, so the grid slides into place for a moment.
+  async settledGridBox() {
+    let prev = '';
+    let same = 0;
+    let box = null;
+    await expect
+      .poll(async () => {
+        box = await this.gridBox();
+        const cur = JSON.stringify(box);
+        same = cur === prev ? same + 1 : 0;
+        prev = cur;
+        return same >= 3;
+      }, { intervals: [50], timeout: 5000 })
+      .toBe(true);
+    return box;
+  }
+
   async searchWidth() { return (await this.page.locator(this.l.search).boundingBox()).width; }
   async expectSelectionBarVisible() { await expect(this.page.locator(this.l.selectionBar)).toBeVisible(); }
 
