@@ -35,9 +35,10 @@ vi.mock("@/services/alerts", async (importOriginal) => {
   const { automockService } = await import("@/test/unit/helpers/mockService");
   return automockService(await importOriginal<typeof import("@/services/alerts")>());
 });
-vi.mock("@/composables/security/useSecurityAccess", async () => {
+vi.mock("@/composables/security/useSecurityAccess", async (importOriginal) => {
   const f = await import("./__fixtures__/securityFixtures");
   return {
+    ...(await importOriginal<typeof import("@/composables/security/useSecurityAccess")>()),
     useSecurityAccess: f.mockSecurityAccess,
     loadSecurityAccess: async () => ({ read: true, ...f.accessGrants }),
     isSecurityGated: () => false,
@@ -123,6 +124,114 @@ describe("SecurityMitre", () => {
     await flushPromises();
     expect(w.find('[data-test="security-mitre-cell-T1562.008"]').exists()).toBe(false);
     expect(w.find('[data-test="security-mitre-cell-T1078.004"]').exists()).toBe(true);
+  });
+});
+
+describe("SecurityMitre refused reads", () => {
+  const LOCK = '[data-test="security-mitre-access-lock"]';
+  const forbidden = () =>
+    Object.assign(new Error("Request failed with status code 403"), {
+      response: { status: 403, data: {} },
+    });
+
+  it("locks the firing data when the alert list is refused, keeping the coverage matrix", async () => {
+    vi.mocked(alertsService.listByFolderId).mockRejectedValue(forbidden());
+    const w = await mountView();
+    expect(w.find(LOCK).exists()).toBe(true);
+    expect(w.find('[data-test="security-mitre-stat-firing"]').text()).toContain("—");
+    expect(w.find('[data-test="security-mitre-cell-T1078.004"]').exists()).toBe(true);
+    expect(w.text()).not.toContain("Request failed with status code 403");
+  });
+
+  it("locks the firing data when the alert history is refused", async () => {
+    vi.mocked(alertsService.getHistorySummary).mockRejectedValue(forbidden());
+    const w = await mountView();
+    expect(w.find(LOCK).exists()).toBe(true);
+    expect(w.find('[data-test="security-mitre-stat-firing"]').text()).toContain("—");
+    expect(w.text()).not.toContain("Request failed with status code 403");
+  });
+
+  const openFirings = async (w: VueWrapper) => {
+    await w.find('[data-test="security-mitre-cell-T1078.004"]').trigger("click");
+    await flushPromises();
+    await w.find('[data-test="security-mitre-drawer-tab-firings"]').trigger("mousedown", {
+      button: 0,
+    });
+    await flushPromises();
+  };
+
+  it.each([
+    ["alert list", () => vi.mocked(alertsService.listByFolderId)],
+    ["alert history", () => vi.mocked(alertsService.getHistorySummary)],
+  ])("locks the technique drawer, not a zero, when the %s is refused", async (_name, target) => {
+    target().mockRejectedValue(forbidden());
+    const w = await mountView();
+    await openFirings(w);
+    const drawer = w.find('[data-test="security-mitre-drawer"]');
+    expect(w.find('[data-test="security-mitre-firings-access-lock"]').exists()).toBe(true);
+    expect(drawer.text()).not.toContain("Nothing fired for this technique");
+    expect(drawer.text()).toMatch(/Firings \(7d\)\s*—/);
+  });
+
+  it("does not offer a Firing filter while the firing data is locked", async () => {
+    vi.mocked(alertsService.listByFolderId).mockRejectedValue(forbidden());
+    const w = await mountView();
+    await w.find('[data-test="security-mitre-stat-firing"]').trigger("click");
+    await w.find('[data-test="security-mitre-view-firing"]').trigger("click");
+    await flushPromises();
+    expect(w.find('[data-test="security-mitre-view-firing"]').attributes("disabled")).toBeDefined();
+    expect(w.find('[data-test="security-mitre-empty"]').exists()).toBe(false);
+    expect(w.find('[data-test="security-mitre-cell-T1078.004"]').exists()).toBe(true);
+  });
+
+  it("holds the lock while a refresh is pending instead of showing a zero", async () => {
+    vi.mocked(alertsService.listByFolderId).mockRejectedValue(forbidden());
+    const w = await mountView();
+    vi.mocked(alertsService.listByFolderId).mockReturnValue(new Promise(() => {}) as never);
+    await w.find('[data-test="security-mitre-refresh"]').trigger("click");
+    await flushPromises();
+    expect(w.find(LOCK).exists()).toBe(true);
+    expect(w.find('[data-test="security-mitre-stat-firing"]').text()).toContain("—");
+  });
+
+  it("holds the lock while only the history read is still pending after the list recovers", async () => {
+    vi.mocked(alertsService.listByFolderId).mockRejectedValueOnce(forbidden());
+    const w = await mountView();
+    vi.mocked(alertsService.getHistorySummary).mockReturnValue(new Promise(() => {}) as never);
+    await w.find('[data-test="security-mitre-refresh"]').trigger("click");
+    await flushPromises();
+    expect(w.find(LOCK).exists()).toBe(true);
+    expect(w.find('[data-test="security-mitre-stat-firing"]').text()).toContain("—");
+  });
+
+  it("keeps the matrix when a refusal arrives while the Firing view is active", async () => {
+    const w = await mountView();
+    expect(w.find('[data-test="security-mitre-cell-T1562.008"]').text()).toContain("3");
+    await w.find('[data-test="security-mitre-view-firing"]').trigger("click");
+    vi.mocked(alertsService.listByFolderId).mockRejectedValue(forbidden());
+    await w.find('[data-test="security-mitre-refresh"]').trigger("click");
+    await flushPromises();
+    expect(w.find(LOCK).exists()).toBe(true);
+    expect(w.find('[data-test="security-mitre-empty"]').exists()).toBe(false);
+    expect(w.find('[data-test="security-mitre-cell-T1078.004"]').exists()).toBe(true);
+    expect(w.find('[data-test="security-mitre-cell-T1562.008"]').text()).not.toContain("3");
+  });
+
+  it("drops the lock once a refresh succeeds", async () => {
+    vi.mocked(alertsService.listByFolderId).mockRejectedValueOnce(forbidden());
+    const w = await mountView();
+    expect(w.find(LOCK).exists()).toBe(true);
+    await w.find('[data-test="security-mitre-refresh"]').trigger("click");
+    await flushPromises();
+    expect(w.find(LOCK).exists()).toBe(false);
+    expect(w.find('[data-test="security-mitre-stat-firing"]').text()).not.toContain("—");
+  });
+
+  it("shows no lock and a real firing count when both reads succeed", async () => {
+    const w = await mountView();
+    expect(w.find(LOCK).exists()).toBe(false);
+    expect(w.find('[data-test="security-mitre-stat-firing"]').text()).toContain("1");
+    expect(w.find('[data-test="security-mitre-stat-firing"]').text()).not.toContain("—");
   });
 });
 

@@ -19,6 +19,8 @@ import OTag from "@/lib/core/Badge/OTag.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import SecurityNotices, { type SecurityNotice } from "@/components/security/SecurityNotices.vue";
+import SecurityAccessLock from "@/components/security/SecurityAccessLock.vue";
+import { failedRequests, viewDenial } from "@/composables/useAccessStore";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
@@ -89,9 +91,19 @@ const {
   byId,
   loading: rulesLoading,
   error: rulesError,
+  forbidden: rulesForbidden,
+  failure: rulesFailure,
   load: loadDetections,
 } = useSiemDetections();
 const history = useAlertHistorySummary();
+// Coverage is Security-gated, but firing counts need the alert reads; without them 0 would read as quiet.
+// Set once both reads settle, so a reload holds the lock instead of flashing a false 0.
+const refused = ref(false);
+const denials = computed(() =>
+  refused.value
+    ? [viewDenial("alerts", "list", failedRequests(rulesFailure.value, history.failure.value))]
+    : [],
+);
 const lastRunAt = ref<number | null>(null);
 let detectionsReady: Promise<void> = Promise.resolve();
 
@@ -151,6 +163,9 @@ async function loadHistory() {
   // Fine buckets keep each technique's "last fired" within minutes of the real firing.
   const bucketMs = Math.max(60_000, Math.ceil((minutes * 60_000) / 400));
   await history.load(orgId.value, end - minutes * 60_000, end, { alertIds, bucketMs });
+  if (!rulesLoading.value && !history.loading.value) {
+    refused.value = rulesForbidden.value || history.forbidden.value;
+  }
   lastRunAt.value = Date.now();
 }
 const coverageQuery = useQuery(() => ({
@@ -178,20 +193,22 @@ const attackVersion = computed(() => coverageQuery.data.value?.attackVersion ?? 
 
 /** One entry per detection that fired; `timeMs` is the start of its newest firing bucket. */
 const firings = computed(() =>
-  [...countsByAlert(history.rows.value)].flatMap(([alertId, counts]) => {
-    const det = byId.value.get(alertId);
-    return det && counts.firings
-      ? [
-          {
-            id: alertId,
-            name: det.meta.title,
-            timeMs: counts.lastFiringMs ?? 0,
-            techniques: det.meta.techniques,
-            count: counts.firings,
-          },
-        ]
-      : [];
-  }),
+  denials.value.length
+    ? []
+    : [...countsByAlert(history.rows.value)].flatMap(([alertId, counts]) => {
+        const det = byId.value.get(alertId);
+        return det && counts.firings
+          ? [
+              {
+                id: alertId,
+                name: det.meta.title,
+                timeMs: counts.lastFiringMs ?? 0,
+                techniques: det.meta.techniques,
+                count: counts.firings,
+              },
+            ]
+          : [];
+      }),
 );
 
 /** Firings per technique, each detection counted once per technique it carries. */
@@ -264,7 +281,7 @@ const search = ref("");
 function visible(cell: TechniqueCell): boolean {
   if (view.value === "covered" && cell.enabledCount === 0) return false;
   if (view.value === "gaps" && cell.enabledCount > 0) return false;
-  if (view.value === "firing" && cell.firings === 0) return false;
+  if (view.value === "firing" && !denials.value.length && cell.firings === 0) return false;
   const q = search.value.trim().toLowerCase();
   if (!q) return true;
   return (
@@ -304,9 +321,10 @@ const stats = computed<StatItem[]>(() => [
   {
     key: "firing",
     label: t("siem.mitrePage.stat.firing"),
-    value: summary.value.techniquesFiring,
+    value: denials.value.length ? "—" : summary.value.techniquesFiring,
     icon: "local-fire-department",
     tone: "error",
+    selectable: !denials.value.length,
     dataTest: "security-mitre-stat-firing",
   },
   {
@@ -417,7 +435,7 @@ const drawerFacts = computed<RecordFact[]>(() => {
     { label: t("siem.mitrePage.fact.catalog"), value: cell.catalogRules.length },
     {
       label: t("siem.mitrePage.fact.firings", { range: t(`siem.range.${range.value}`) }),
-      value: formatEventCount(cell.firings),
+      value: denials.value.length ? "—" : formatEventCount(cell.firings),
     },
   ];
 });
@@ -487,6 +505,11 @@ function openDetections() {
 
     <div class="flex flex-col gap-4 pb-4">
       <SecurityNotices :notices="notices" data-test="security-mitre-notices" />
+      <SecurityAccessLock
+        v-if="denials.length"
+        :denials="denials"
+        data-test="security-mitre-access-lock"
+      />
 
       <OStatStrip
         compact-values
@@ -514,9 +537,13 @@ function openDetections() {
           <OToggleGroupItem value="gaps" size="sm" data-test="security-mitre-view-gaps">{{
             t("siem.mitrePage.view.gaps")
           }}</OToggleGroupItem>
-          <OToggleGroupItem value="firing" size="sm" data-test="security-mitre-view-firing">{{
-            t("siem.mitrePage.view.firing")
-          }}</OToggleGroupItem>
+          <OToggleGroupItem
+            value="firing"
+            size="sm"
+            :disabled="!!denials.length"
+            data-test="security-mitre-view-firing"
+            >{{ t("siem.mitrePage.view.firing") }}</OToggleGroupItem
+          >
         </OToggleGroup>
         <div class="w-72">
           <OSearchInput
@@ -780,8 +807,13 @@ function openDetections() {
       </template>
 
       <template #tab-firings>
+        <SecurityAccessLock
+          v-if="denials.length"
+          :denials="denials"
+          data-test="security-mitre-firings-access-lock"
+        />
         <OEmptyState
-          v-if="!recentFirings.length"
+          v-else-if="!recentFirings.length"
           size="inline"
           icon="task-alt"
           :title="t('siem.mitrePage.noFirings', { range: t(`siem.range.${range}`) })"
