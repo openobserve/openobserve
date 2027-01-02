@@ -70,6 +70,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-if="activeTab === 'pretty'"
             :error_stack="error_stack"
             :error="error"
+            :translations="translations"
+            @translated="(stacktrace, translation) => translations.set(stacktrace, translation)"
           />
         </OTabPanel>
       </OTabPanels>
@@ -85,7 +87,7 @@ import OTabPanel from "@/lib/navigation/Tabs/OTabPanel.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import { useI18nTyped } from "@/types/i18n";
 import { ref, watch } from "vue";
-import PrettyStackTrace from "./PrettyStackTrace.vue";
+import PrettyStackTrace, { type StackTraceFrame } from "./PrettyStackTrace.vue";
 import analytics from "@/services/product_analytics";
 
 const { t } = useI18nTyped();
@@ -100,6 +102,9 @@ defineProps({
     required: true,
   },
 });
+
+// Source maps can change between visits, so translations are only kept for this page.
+const translations = new Map<string, StackTraceFrame[]>();
 
 const activeTab = ref("raw");
 

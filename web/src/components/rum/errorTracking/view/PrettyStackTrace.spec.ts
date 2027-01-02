@@ -15,6 +15,7 @@
 
 import { afterEach, describe, expect, it, beforeEach, vi } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
+import ErrorStackTrace from "@/components/rum/errorTracking/view/ErrorStackTrace.vue";
 import PrettyStackTrace from "@/components/rum/errorTracking/view/PrettyStackTrace.vue";
 import sourcemapsService from "@/services/sourcemaps";
 import i18n from "@/locales";
@@ -42,6 +43,7 @@ const nullFrames = {
 function mountPretty(source: string, editor: object = { template: "<div />" }) {
   return mount(PrettyStackTrace, {
     props: {
+      translations: new Map(),
       error_stack: [
         `Fatal error on ${source}`,
         "2 MyApp 0x0000000102a10a08 0x0000000102a0c000 + 18952",
@@ -211,5 +213,53 @@ describe("PrettyStackTrace frame headers", () => {
       expect(plain.attributes("role")).toBeUndefined();
       expect(plain.attributes("tabindex")).toBeUndefined();
     }
+  });
+});
+
+describe("PrettyStackTrace translation reuse", () => {
+  const source_info = { source: "a.ts", stack_line: 1, stack_col: 1, source_line_start: 1 };
+  const translated = {
+    data: { stacktrace: [{ error: "boom", stack: [{ line: "a", source_info }] }] },
+  };
+
+  async function openTab(page: ReturnType<typeof mount>, name: "raw" | "pretty") {
+    await page.find(`[data-test="rum-error-stack-trace-${name}-tab"]`).trigger("mousedown");
+    await flushPromises();
+  }
+
+  const mountPage = () =>
+    mount(ErrorStackTrace, {
+      props: { error_stack: ["TypeError: boom", "at a"], error: { source: "browser" } },
+      global: { plugins: [i18n], stubs: { CodeQueryEditor: { template: "<div />" } } },
+    });
+
+  it("asks the server again while no source map was found", async () => {
+    translateStackTrace.mockReset().mockResolvedValue(nullFrames);
+    const page = mountPage();
+    await openTab(page, "pretty");
+    await openTab(page, "raw");
+    await openTab(page, "pretty");
+
+    expect(translateStackTrace).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks only once per page for a translated stack", async () => {
+    translateStackTrace.mockReset().mockResolvedValue(translated);
+    const page = mountPage();
+    await openTab(page, "pretty");
+    await openTab(page, "raw");
+    await openTab(page, "pretty");
+
+    expect(translateStackTrace).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks the server again when the error is opened again", async () => {
+    translateStackTrace.mockReset().mockResolvedValue(translated);
+    const first = mountPage();
+    await openTab(first, "pretty");
+    first.unmount();
+    await openTab(mountPage(), "pretty");
+
+    expect(translateStackTrace).toHaveBeenCalledTimes(2);
   });
 });
