@@ -684,11 +684,16 @@ export function formatRelative(ts: number, now: number = Date.now()): string {
   const seconds = Math.round((ts - now) / 1000);
   const abs = Math.abs(seconds);
   if (abs < 45) return gt("common.justNow");
-  const rtf = new Intl.RelativeTimeFormat(uiIntlLocale(), { numeric: "auto", style: "short" });
-  if (abs < 3600) return rtf.format(Math.round(seconds / 60), "minute");
-  if (abs < DAY_MS / 1000) return rtf.format(Math.round(seconds / 3600), "hour");
-  if (abs < (30 * DAY_MS) / 1000) return rtf.format(Math.round(seconds / 86_400), "day");
-  if (abs < (365 * DAY_MS) / 1000) return rtf.format(Math.round(seconds / 2_592_000), "month");
+  const rtf = new Intl.RelativeTimeFormat(uiIntlLocale(), { numeric: "always", style: "short" });
+  // Round in each unit before checking its limit, so 59.98 min reads "1 hr. ago", never "60 min. ago".
+  const minutes = Math.round(seconds / 60);
+  if (Math.abs(minutes) < 60) return rtf.format(minutes, "minute");
+  const hours = Math.round(seconds / 3600);
+  if (Math.abs(hours) < 24) return rtf.format(hours, "hour");
+  const days = Math.round(seconds / 86_400);
+  if (Math.abs(days) < 30) return rtf.format(days, "day");
+  const months = Math.round(seconds / 2_592_000);
+  if (Math.abs(months) < 12) return rtf.format(months, "month");
   return rtf.format(Math.round(seconds / 31_536_000), "year");
 }
 
