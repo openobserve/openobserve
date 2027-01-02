@@ -57,6 +57,9 @@ const RING_NEVER: i16 = 3;
 /// The `disabled_reason` of a registration a newer device of its type took over (MD-10).
 pub const REPLACED: &str = "replaced";
 
+/// The `disabled_reason` of a registration whose push token stopped being valid.
+pub const APP_REMOVED: &str = "app_removed";
+
 /// One row of `oncall_push_devices`; `payload_key` is sealed except on the replication wire.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PushDevice {
@@ -356,6 +359,40 @@ pub fn register_plan(
         key_to_seal,
         notices,
     })
+}
+
+/// The row to write over `rows`, the person's rows as stored: a returning phone comes on. [pure]
+pub fn settle_registration(device: &PushDevice, rows: &[PushDevice]) -> PushDevice {
+    let Some(stored) = rows.iter().find(|d| d.id == device.id) else {
+        return device.clone();
+    };
+    let as_stored = PushDevice {
+        enabled: stored.enabled,
+        verified_at: stored.verified_at,
+        disabled_reason: stored.disabled_reason.clone(),
+        ..device.clone()
+    };
+    if !turns_on_again(stored, &device.push_token) {
+        return as_stored;
+    }
+    let on = PushDevice {
+        enabled: true,
+        disabled_reason: None,
+        ..as_stored.clone()
+    };
+    // Verifying a phone replaces the live ones, so a live one now took this one's place.
+    if device_reachable(&on) && !replacement_targets(&on, rows).is_empty() {
+        return PushDevice {
+            disabled_reason: Some(REPLACED.to_string()),
+            ..as_stored
+        };
+    }
+    on
+}
+
+/// Whether a new token proves the app is back on a phone that push had lost. [pure][no-fail]
+fn turns_on_again(stored: &PushDevice, push_token: &str) -> bool {
+    stored.disabled_reason.as_deref() == Some(APP_REMOVED) && stored.push_token != push_token
 }
 
 /// A new registration: enabled, never verified, its key sealed later. [pure] [no-fail]
@@ -846,6 +883,90 @@ mod tests {
             ),
             Err(RegisterRefusal::PayloadKeyImmutable)
         );
+    }
+
+    /// O1: a new token turns an app-removed row on, unless another live phone took its pages.
+    #[test]
+    fn test_settle_registration_table() {
+        let row = |reason: Option<&str>, push_token: &str, verified_at| PushDevice {
+            enabled: reason.is_none(),
+            disabled_reason: reason.map(Into::into),
+            push_token: push_token.into(),
+            verified_at,
+            ..device()
+        };
+        let other = |device_type: &str, verified_at, enabled| PushDevice {
+            id: "d_2".into(),
+            install_id: "i_2".into(),
+            device_type: device_type.into(),
+            verified_at,
+            enabled,
+            ..device()
+        };
+        let gone = || row(Some(APP_REMOVED), "old", Some(5));
+        let on = (true, None);
+        let off = |reason| (false, Some(reason));
+        for (stored, rival, want, why) in [
+            (gone(), None, on, "a new token"),
+            (
+                row(Some(APP_REMOVED), "tok", Some(5)),
+                None,
+                off(APP_REMOVED),
+                "the same token",
+            ),
+            (
+                row(Some(REPLACED), "old", Some(5)),
+                None,
+                off(REPLACED),
+                "was replaced",
+            ),
+            (
+                gone(),
+                Some(other("phone", Some(9), true)),
+                off(REPLACED),
+                "a live phone",
+            ),
+            (
+                gone(),
+                Some(other("phone", None, true)),
+                on,
+                "an unverified phone",
+            ),
+            (
+                gone(),
+                Some(other("phone", Some(9), false)),
+                on,
+                "a phone that is off",
+            ),
+            (
+                gone(),
+                Some(other("tablet", Some(9), true)),
+                on,
+                "a live tablet",
+            ),
+            (
+                row(Some(APP_REMOVED), "old", None),
+                Some(other("phone", Some(9), true)),
+                on,
+                "never verified, so never paged",
+            ),
+            (row(None, "old", Some(5)), None, on, "was on"),
+        ] {
+            let planned = PushDevice {
+                push_token: "tok".into(),
+                enabled: false,
+                disabled_reason: Some(APP_REMOVED.into()),
+                verified_at: None,
+                ..device()
+            };
+            let verified_at = stored.verified_at;
+            let rows: Vec<_> = std::iter::once(stored).chain(rival).collect();
+            let d = settle_registration(&planned, &rows);
+            assert_eq!((d.enabled, d.disabled_reason.as_deref()), want, "{why}");
+            assert_eq!(d.verified_at, verified_at, "{why}");
+            assert_eq!(d.push_token, "tok", "{why}");
+        }
+        assert_eq!(settle_registration(&device(), &[]), device(), "a new row");
     }
 
     /// A2b-R9, A8-R9: emails on create, ring-through never, Critical Alerts or notifications off.

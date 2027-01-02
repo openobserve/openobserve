@@ -36,7 +36,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <OnCallDeviceList
       v-if="devices.length"
       :devices="devices"
-      can-test
       :busy="testing"
       @test="sendTest"
       @remove="remove"
@@ -65,15 +64,26 @@ import type { DeviceView } from "@/ts/interfaces/oncall";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { deviceTestResultKey, pairingRefusalOf } from "@/utils/oncall";
 
+const TEST_POLL_MS = 5_000;
+const TEST_WAIT_MS = 120_000;
+
 const { t } = useI18nTyped();
 const store = useStore();
 const orgId = computed<string>(() => store.state.selectedOrganization?.identifier ?? "");
 const open = ref(false);
 const testing = ref<string | null>(null);
+/** Until when the list is read again for a test's answer. */
+const waitUntil = ref(0);
 
-const devicesRead = useQuery(() =>
-  Object.assign(myDevicesQuery(orgId.value), { enabled: !!orgId.value }),
-);
+const devicesRead = useQuery(() => {
+  const until = waitUntil.value;
+  return {
+    ...myDevicesQuery(orgId.value),
+    enabled: !!orgId.value,
+    refetchInterval: (query: { state: { data?: DeviceView[] } }) =>
+      Date.now() < until && query.state.data?.some((d) => !d.verified_at) ? TEST_POLL_MS : false,
+  };
+});
 const devices = computed(() => devicesRead.data.value ?? []);
 
 const testWrite = useMutation(() => testMyDeviceMutation(orgId.value));
@@ -84,6 +94,9 @@ async function sendTest(device: DeviceView) {
   testing.value = device.install_id;
   try {
     const { data } = await testWrite.mutateAsync(device.install_id);
+    if (data.relay_status === "accepted") {
+      waitUntil.value = Date.now() + TEST_WAIT_MS;
+    }
     toast({
       variant: data.relay_status === "accepted" ? "success" : "error",
       message: t(deviceTestResultKey(data.relay_status), { device: name }),
@@ -111,4 +124,11 @@ async function remove(device: DeviceView) {
     toast({ variant: "error", message: t("oncall.deviceRemoveFailed", { device: name }) });
   }
 }
+
+/// Forced by the page's refresh, so a phone never shows a stale status.
+async function refresh() {
+  await devicesRead.refetch();
+}
+
+defineExpose({ refresh });
 </script>

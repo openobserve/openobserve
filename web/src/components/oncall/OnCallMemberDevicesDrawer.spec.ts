@@ -26,10 +26,8 @@ import type { DeviceView } from "@/ts/interfaces/oncall";
 import { MICROS_PER_DAY } from "@/ts/interfaces/oncall";
 
 vi.mock("@/services/oncall", () => ({
-  default: { listMemberDevices: vi.fn(), deleteMemberDevice: vi.fn() },
+  default: { listMemberDevices: vi.fn() },
 }));
-const toast = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast }));
 
 const service = vi.mocked(oncallService);
 const ORG = store.state.selectedOrganization.identifier;
@@ -81,8 +79,8 @@ describe("OnCallMemberDevicesDrawer", () => {
     service.listMemberDevices.mockResolvedValue(axiosReply({ devices: [DEVICE] }));
   });
 
-  /// A6-R9: the member's phones with the same lines as My on-call, and no Send test.
-  it("lists the member's phones without Send test", async () => {
+  /// A6-R9, W1: the member's phones with the same lines as My on-call, and no action on them.
+  it("lists the member's phones read-only", async () => {
     const wrapper = await render();
 
     expect(service.listMemberDevices).toHaveBeenCalledWith({
@@ -93,9 +91,9 @@ describe("OnCallMemberDevicesDrawer", () => {
     const row = wrapper.find('[data-test="oncall-device"]').text();
     expect(row).toContain("Pixel 8");
     expect(row).toContain("Not verified: send a test and tap It rang");
-    expect(row).toContain("Rings for every page");
+    expect(row).not.toContain("Rings for every page");
     expect(row).toContain("Signed out of the app");
-    expect(wrapper.find('[data-test="oncall-device-test-i_1"]').exists()).toBe(false);
+    expect(wrapper.findAll("button")).toHaveLength(0);
   });
 
   /// A8-R1: a stale phone says how long since it was seen; its status chip is unchanged.
@@ -112,6 +110,16 @@ describe("OnCallMemberDevicesDrawer", () => {
     );
   });
 
+  /// W3: only the owner can remove a phone, so an admin is not told to.
+  it("does not tell an admin to remove a phone that is off", async () => {
+    service.listMemberDevices.mockResolvedValue(
+      axiosReply({ devices: [{ ...DEVICE, disabled_reason: "app_removed" }] }),
+    );
+    const row = (await render()).find('[data-test="oncall-device"]').text();
+    expect(row).toContain("Not reachable: the app was removed");
+    expect(row).not.toContain("Remove this phone");
+  });
+
   it("reads nothing while closed", async () => {
     await render(false);
     expect(service.listMemberDevices).not.toHaveBeenCalled();
@@ -121,23 +129,5 @@ describe("OnCallMemberDevicesDrawer", () => {
     service.listMemberDevices.mockResolvedValue(axiosReply({ devices: [] }));
     const wrapper = await render();
     expect(wrapper.text()).toContain("No phones get pages from the OpenObserve app yet");
-  });
-
-  /// A6-R9: Remove asks in the row, then calls the admin route and re-reads.
-  it("removes a member's phone after an inline confirm", async () => {
-    service.deleteMemberDevice.mockResolvedValue(axiosReply({ deleted: true }));
-    const wrapper = await render();
-
-    await wrapper.find('[data-test="oncall-device-remove-i_1"]').trigger("click");
-    await wrapper.find('[data-test="oncall-device-remove-yes-i_1"]').trigger("click");
-    await flushPromises();
-
-    expect(service.deleteMemberDevice).toHaveBeenCalledWith({
-      org_identifier: ORG,
-      user_email: "bob@o2.ai",
-      install_id: "i_1",
-    });
-    expect(service.listMemberDevices).toHaveBeenCalledTimes(2);
-    expect(toast).toHaveBeenCalledWith({ variant: "success", message: "Pixel 8 removed" });
   });
 });

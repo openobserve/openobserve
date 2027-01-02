@@ -124,7 +124,8 @@ use crate::{
         },
         router::middlewares::{
             blocked_org_param, blocked_orgs_middleware, ingest_rejections_middleware,
-            memory_breaker_middleware, password_policy_middleware, root_only_middleware,
+            memory_breaker_middleware, oncall_no_store_middleware, password_policy_middleware,
+            root_only_middleware,
         },
     },
 };
@@ -3951,10 +3952,6 @@ fn oncall_routes(router: Router) -> Router {
             get(oncall::devices::list_member_devices),
         )
         .route(
-            "/{org_id}/oncall/members/{user_email}/devices/{install_id}",
-            delete(oncall::devices::delete_member_device),
-        )
-        .route(
             "/{org_id}/oncall/push/relay",
             get(oncall::devices::get_relay_status),
         )
@@ -4331,6 +4328,8 @@ pub fn create_app_router(ui_routes: fn(&str) -> Router) -> Router {
     {
         app = app.layer(middleware::from_fn(authz_calls_middleware));
     }
+    // Outside every `auth_middleware`, so a refusal carries it too.
+    app = app.layer(middleware::from_fn(oncall_no_store_middleware));
 
     // Apply base_uri if configured
     let mut outer = if cfg.common.base_uri.is_empty() || cfg.common.base_uri == "/" {

@@ -1055,20 +1055,6 @@ export const testMyDeviceMutation = (org: string) =>
     meta: { silentError: true },
   });
 
-export const deleteMemberDeviceMutation = (org: string, userEmail: string) =>
-  mutationOptions({
-    mutationFn: (installId: string) =>
-      oncallService.deleteMemberDevice({
-        org_identifier: org,
-        user_email: userEmail,
-        install_id: installId,
-      }),
-    meta: {
-      invalidates: [oncallKeys.memberDevices(org, userEmail), oncallKeys.teamsAll(org)],
-      silentError: true,
-    },
-  });
-
 /** A new code reads nothing already cached, so it invalidates nothing. */
 export const createPairingMutation = (org: string) =>
   mutationOptions({

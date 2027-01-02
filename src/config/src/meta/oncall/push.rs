@@ -53,6 +53,9 @@ pub struct PushedDevice {
     pub device_name: String,
     /// The relay's wire status for this device, kept as text so a newer value still decodes.
     pub status: String,
+    /// On a phone's report, the `at` of the delivery it is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_at: Option<i64>,
 }
 
 /// One member's phones in an org as the Members page shows them (A6-R3).
@@ -167,6 +170,10 @@ impl PhoneRefusal {
         code: "not_pushed",
         message: "This phone was not sent that page",
     };
+    pub const TEST_EXPIRED: Self = Self {
+        code: "test_expired",
+        message: "This test is too old. Send another one.",
+    };
     pub const NOT_MEMBER: Self = Self {
         code: "not_member",
         message: "You are no longer a member of this organization",
@@ -221,6 +228,8 @@ pub enum ReceiptDecision {
     Nothing,
     /// 403 `not_pushed`: no such registration of this session, or no push of this to it.
     NotPushed,
+    /// 403 `test_expired`: the test went to this phone, over ten minutes ago.
+    TestExpired,
     /// 400 `invalid_request`: `confirmed` names a page.
     Invalid,
 }
@@ -433,27 +442,28 @@ fn page_receipt(
         registration_id: device.id.clone(),
         device_name: device.device_name.clone(),
         status: reached.as_str().to_string(),
+        sent_at: Some(delivery.at),
     }];
     ReceiptDecision::Write(Box::new(entry))
 }
 
-/// A test receipt from `device`: only its own unexpired test id counts, and only `confirmed` acts.
+/// A test receipt from `device`: only its own test id counts, in time, and only `confirmed` acts.
 fn test_receipt(
     event: ReceiptEvent,
     device: &PushDevice,
     claims: Option<&TestClaims>,
     now: i64,
 ) -> ReceiptDecision {
-    let names_device = claims.is_some_and(|c| {
+    let own = claims.filter(|c| {
         c.registration_id == device.id
             && c.org_id == device.org_id
             && c.user_email.eq_ignore_ascii_case(&device.user_email)
-            && now < c.expires_at
     });
-    match (names_device, event) {
-        (false, _) => ReceiptDecision::NotPushed,
-        (true, ReceiptEvent::Confirmed) => ReceiptDecision::Verify,
-        (true, ReceiptEvent::Delivered | ReceiptEvent::Rang) => ReceiptDecision::Nothing,
+    match (own, event) {
+        (None, _) => ReceiptDecision::NotPushed,
+        (Some(c), _) if now >= c.expires_at => ReceiptDecision::TestExpired,
+        (Some(_), ReceiptEvent::Confirmed) => ReceiptDecision::Verify,
+        (Some(_), ReceiptEvent::Delivered | ReceiptEvent::Rang) => ReceiptDecision::Nothing,
     }
 }
 
@@ -504,6 +514,15 @@ mod tests {
             registration_id: registration_id.into(),
             device_name: "Pixel 8".into(),
             status: status.into(),
+            sent_at: None,
+        }
+    }
+
+    /// A phone's report about the push sent at `sent_at`.
+    fn reported(registration_id: &str, status: &str, sent_at: i64) -> PushedDevice {
+        PushedDevice {
+            sent_at: Some(sent_at),
+            ..pushed(registration_id, status)
         }
     }
 
@@ -859,7 +878,7 @@ mod tests {
             ladder_run: Some(2),
             recipient: Some("ana@o2.ai".into()),
             channel: Some(Channel::Push),
-            devices: vec![pushed("d_1", "delivered")],
+            devices: vec![reported("d_1", "delivered", 100_000_000)],
             ..ResponseEvent::new(
                 ResponseEventKind::DeviceReceipt,
                 77,
@@ -874,7 +893,7 @@ mod tests {
             &[],
             78,
         ));
-        assert_eq!(rang.devices, vec![pushed("d_1", "rang")]);
+        assert_eq!(rang.devices, vec![reported("d_1", "rang", 100_000_000)]);
         assert_eq!(rang.body, "Rang on Pixel 8, 5 s after sending");
     }
 
@@ -929,7 +948,10 @@ mod tests {
             &[],
             77,
         ));
-        assert_eq!(event.devices, vec![pushed("d_1", "delivered")]);
+        assert_eq!(
+            event.devices,
+            vec![reported("d_1", "delivered", 100_000_000)]
+        );
         assert_eq!(event.body, "Delivered to Pixel 8, 5 s after sending");
     }
 
@@ -1007,7 +1029,7 @@ mod tests {
         }
     }
 
-    /// A4-R9: only `confirmed` with this registration's unexpired test id verifies.
+    /// A4-R9, O5: this registration's test id verifies on `confirmed`, and says when it is too old.
     #[test]
     fn test_test_receipt_table() {
         let claims = TestClaims {
@@ -1031,7 +1053,7 @@ mod tests {
             Option<&TestClaims>,
             i64,
             ReceiptDecision,
-        ); 7] = [
+        ); 9] = [
             (
                 "confirmed in time",
                 ReceiptEvent::Confirmed,
@@ -1043,6 +1065,20 @@ mod tests {
                 "confirmed after 10 min",
                 ReceiptEvent::Confirmed,
                 Some(&claims),
+                600_000_000,
+                ReceiptDecision::TestExpired,
+            ),
+            (
+                "delivered after 10 min",
+                ReceiptEvent::Delivered,
+                Some(&claims),
+                600_000_000,
+                ReceiptDecision::TestExpired,
+            ),
+            (
+                "another registration's id after 10 min",
+                ReceiptEvent::Confirmed,
+                Some(&other_reg),
                 600_000_000,
                 ReceiptDecision::NotPushed,
             ),

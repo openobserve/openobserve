@@ -85,21 +85,30 @@ enum Requirement {
 #[cfg(any(feature = "enterprise", test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RemovalAction {
-    /// Tell the other regions, whether or not a row went here.
-    Publish,
+    /// Tell the other regions this org's row is gone, whether or not one went here.
+    Publish(String),
     /// End the install's session in the other regions too (A2b-R11).
     RevokeElsewhere,
     Email(RemovalNotice),
 }
 
-/// The email a removal sends to the device's owner (MD-22).
+/// The email a removal sends to the device's owner for one org (MD-22).
 #[cfg(any(feature = "enterprise", test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RemovalNotice {
+    org_id: String,
     owner: String,
     device_name: String,
-    /// `None` when the owner removed it themselves.
-    removed_by: Option<String>,
+}
+
+/// What a removal did and what is left to tell.
+#[cfg(any(feature = "enterprise", test))]
+#[derive(Debug, PartialEq, Eq)]
+struct Removal {
+    deleted: bool,
+    /// The named org's row, when it went.
+    registration_id: Option<String>,
+    actions: Vec<RemovalAction>,
 }
 
 /// One thing endpoint 8 does after its write, in order.
@@ -223,7 +232,8 @@ pub async fn list_my_devices(
     context_path = "/api",
     tag = "OnCall",
     operation_id = "DeleteMyOnCallDevice",
-    summary = "Remove one of the caller's own mobile devices from this org",
+    summary = "Remove one of the caller's own mobile devices",
+    description = "From the web, signs the install out and removes it from every org. From the app itself, removes it from this org only and keeps the session.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -250,8 +260,7 @@ pub async fn delete_my_device(
             return install_mismatch();
         }
         let caller = &user_email.user_id;
-        let ends = ends_session(DeviceRoute::Own, app.is_some());
-        remove(&org_id, caller, caller, &install_id, DeviceRoute::Own, ends).await
+        remove(&org_id, caller, &install_id, app).await
     }
     #[cfg(not(feature = "enterprise"))]
     {
@@ -386,51 +395,6 @@ pub async fn list_member_devices(
 }
 
 #[utoipa::path(
-    delete,
-    path = "/{org_id}/oncall/members/{user_email}/devices/{install_id}",
-    context_path = "/api",
-    tag = "OnCall",
-    operation_id = "DeleteOnCallMemberDevice",
-    summary = "Remove a member's mobile device from this org, for org admins",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("user_email" = String, Path, description = "The member's email"),
-        ("install_id" = String, Path, description = "The app install to remove"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = DeviceDeleted),
-        (status = 403, description = "Not an org admin", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "OnCall", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
-pub async fn delete_member_device(
-    Path((org_id, owner, install_id)): Path<(String, String, String)>,
-    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
-) -> Response {
-    #[cfg(feature = "enterprise")]
-    {
-        remove(
-            &org_id,
-            &user_email.user_id,
-            &owner,
-            &install_id,
-            DeviceRoute::Member,
-            ends_session(DeviceRoute::Member, false),
-        )
-        .await
-    }
-    #[cfg(not(feature = "enterprise"))]
-    {
-        let _ = (org_id, owner, install_id);
-        MetaHttpResponse::forbidden("Not Supported")
-    }
-}
-
-#[utoipa::path(
     get,
     path = "/{org_id}/oncall/push/relay",
     context_path = "/api",
@@ -482,31 +446,29 @@ async fn list(org_id: &str, caller: &str, owner: &str, route: DeviceRoute) -> Re
 async fn remove(
     org_id: &str,
     caller: &str,
-    owner: &str,
     install_id: &str,
-    route: DeviceRoute,
-    ends: bool,
+    app: Option<&MobileCaller>,
 ) -> Response {
     use o2_enterprise::enterprise::oncall::replicate;
 
-    if !caller_may_use(org_id, caller, route).await {
+    if !caller_may_use(org_id, caller, DeviceRoute::Own).await {
         return MetaHttpResponse::forbidden("Forbidden");
     }
-    let owner = owner.to_lowercase();
-    match remove_device(org_id, &owner, install_id, remover(route, caller), ends).await {
-        Ok((deleted, registration_id, actions)) => {
-            for action in actions {
+    let owner = caller.to_lowercase();
+    match remove_device(org_id, &owner, install_id, app).await {
+        Ok(removal) => {
+            for action in &removal.actions {
                 match action {
-                    RemovalAction::Publish => {
-                        replicate::push_device_deleted(org_id, &owner, install_id).await;
+                    RemovalAction::Publish(org) => {
+                        replicate::push_device_deleted(org, &owner, install_id).await;
                     }
                     RemovalAction::RevokeElsewhere => {
                         replicate::mobile_session_revoked(&owner, Some(install_id)).await;
                     }
-                    RemovalAction::Email(notice) => send_removal_email(org_id, &notice).await,
+                    RemovalAction::Email(notice) => send_removal_email(notice).await,
                 }
             }
-            removal_response(deleted, registration_id.as_deref())
+            removal_response(removal.deleted, removal.registration_id.as_deref())
         }
         Err(e) => super::internal_error("delete_device", &e),
     }
@@ -542,7 +504,7 @@ async fn save_own_device(call: RegisterCall<'_>) -> Response {
     }
 }
 
-/// Endpoint 9 or 17's answer, naming the registration it deleted (A5-R3). [pure][no-fail]
+/// Endpoint 9's answer, naming the registration it deleted (A5-R3). [pure][no-fail]
 #[cfg(feature = "enterprise")]
 fn removal_response(deleted: bool, registration_id: Option<&str>) -> Response {
     let res = MetaHttpResponse::json(DeviceDeleted { deleted });
@@ -603,18 +565,13 @@ async fn caller_may_use(org_id: &str, caller: &str, route: DeviceRoute) -> bool 
 
 /// Logged, never returned: the delete already happened and answers 200 (A1-P8).
 #[cfg(feature = "enterprise")]
-async fn send_removal_email(org_id: &str, notice: &RemovalNotice) {
+async fn send_removal_email(notice: &RemovalNotice) {
     use o2_enterprise::enterprise::oncall::notify;
 
     let web_url = notify::web_root();
-    let rendered = notify::render_device_removed(
-        org_id,
-        &notice.device_name,
-        notice.removed_by.as_deref(),
-        &web_url,
-    );
+    let rendered = notify::render_device_removed(&notice.org_id, &notice.device_name, &web_url);
     let about = "a device on your account no longer gets on-call pages";
-    send_device_email(org_id, &notice.owner, &rendered, web_url, about).await;
+    send_device_email(&notice.org_id, &notice.owner, &rendered, web_url, about).await;
 }
 
 /// Spawns each replaced device's "Pages moved" push and the owner's emails (MD-10). [weak: logged]
@@ -756,32 +713,50 @@ async fn relay_status_for(org_id: &str, caller: &str) -> Response {
     }
 }
 
-/// Deletes the row and, when `ends`, the install's session here. [weak: a retry ends the session]
+/// The app drops one org's row; the web signs out. [weak: rows may outlive the session; retry]
 #[cfg(any(feature = "enterprise", test))]
 async fn remove_device(
     org_id: &str,
     owner: &str,
     install_id: &str,
-    removed_by: Option<&str>,
-    ends: bool,
-) -> Result<(bool, Option<String>, Vec<RemovalAction>), infra::errors::Error> {
+    app: Option<&MobileCaller>,
+) -> Result<Removal, infra::errors::Error> {
     use infra::table::{mobile_sessions, oncall_push_devices};
 
-    let device = oncall_push_devices::list_for(org_id, owner)
-        .await?
-        .into_iter()
-        .find(|d| d.install_id == install_id);
-    let deleted = oncall_push_devices::delete(org_id, owner, install_id).await?;
-    if ends {
+    let signs_out = app.is_none();
+    let removed = if signs_out {
         let now = config::utils::time::now_micros();
+        // Revoked first, so a failure leaves the rows for the retry to delete, publish and email.
         mobile_sessions::revoke_install(owner, install_id, now).await?;
+        oncall_push_devices::delete_install(owner, install_id).await?
+    } else {
+        delete_registration(org_id, owner, install_id).await?
+    };
+    Ok(Removal {
+        deleted: !removed.is_empty(),
+        registration_id: removed
+            .iter()
+            .find(|d| d.org_id == org_id)
+            .map(|d| d.id.clone()),
+        actions: removal_actions(org_id, &removed, signs_out),
+    })
+}
+
+/// Deletes the install's row in one org and returns it, if there was one. [strong]
+#[cfg(any(feature = "enterprise", test))]
+async fn delete_registration(
+    org_id: &str,
+    owner: &str,
+    install_id: &str,
+) -> Result<Vec<PushDevice>, infra::errors::Error> {
+    use infra::table::oncall_push_devices;
+
+    let mut rows = oncall_push_devices::list_for(org_id, owner).await?;
+    rows.retain(|d| d.install_id == install_id);
+    if !oncall_push_devices::delete(org_id, owner, install_id).await? {
+        rows.clear();
     }
-    let registration_id = device.as_ref().filter(|_| deleted).map(|d| d.id.clone());
-    Ok((
-        deleted,
-        registration_id,
-        removal_actions(deleted, device.as_ref(), removed_by, ends),
-    ))
+    Ok(rows)
 }
 
 /// Checks endpoint 8's caller and body, then writes the row. [strong: one txn]
@@ -831,10 +806,12 @@ async fn register(
     if let Some(key) = &plan.key_to_seal {
         plan.device.payload_key = seal_payload_key(master_key, key).map_err(key_error)?;
     }
-    oncall_push_devices::upsert_own(&plan.device).await?;
+    let Some(device) = oncall_push_devices::upsert_in_session(&plan.device).await? else {
+        return Ok(Err(RegisterError::SessionEnded));
+    };
     let mut actions = vec![RegisterAction::Publish];
     actions.extend(plan.notices.into_iter().map(RegisterAction::Email));
-    Ok(Ok((plan.device, actions)))
+    Ok(Ok((device, actions)))
 }
 
 #[cfg(any(feature = "enterprise", test))]
@@ -888,43 +865,22 @@ fn install_mismatch() -> Response {
         .into_response()
 }
 
-/// Whether a removal ends the install's session: not from the app itself (A2b-R10). [pure]
-#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
-fn ends_session(route: DeviceRoute, from_app: bool) -> bool {
-    match route {
-        DeviceRoute::Own => !from_app,
-        DeviceRoute::Member => true,
-    }
-}
-
-/// Who the email says removed the device: nobody named on `/my`, the admin on `/members`. [pure]
-#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
-fn remover(route: DeviceRoute, caller: &str) -> Option<&str> {
-    match route {
-        DeviceRoute::Own => None,
-        DeviceRoute::Member => Some(caller),
-    }
-}
-
-/// A publish, a revoke elsewhere when the session ends, then an email if a row went. [pure]
+/// A publish per org, a revoke elsewhere when signed out, then an email per row gone. [pure]
 #[cfg(any(feature = "enterprise", test))]
-fn removal_actions(
-    deleted: bool,
-    device: Option<&PushDevice>,
-    removed_by: Option<&str>,
-    ends: bool,
-) -> Vec<RemovalAction> {
-    let mut actions = vec![RemovalAction::Publish];
-    if ends {
+fn removal_actions(org_id: &str, removed: &[PushDevice], signs_out: bool) -> Vec<RemovalAction> {
+    let mut actions = vec![RemovalAction::Publish(org_id.to_string())];
+    let elsewhere = removed.iter().filter(|d| d.org_id != org_id);
+    actions.extend(elsewhere.map(|d| RemovalAction::Publish(d.org_id.clone())));
+    if signs_out {
         actions.push(RemovalAction::RevokeElsewhere);
     }
-    if let Some(device) = device.filter(|_| deleted) {
-        actions.push(RemovalAction::Email(RemovalNotice {
-            owner: device.user_email.clone(),
-            device_name: device.device_name.clone(),
-            removed_by: removed_by.map(str::to_string),
-        }));
-    }
+    actions.extend(removed.iter().map(|d| {
+        RemovalAction::Email(RemovalNotice {
+            org_id: d.org_id.clone(),
+            owner: d.user_email.clone(),
+            device_name: d.device_name.clone(),
+        })
+    }));
     actions
 }
 
@@ -1046,80 +1002,62 @@ pub(crate) mod tests {
         assert_eq!(requirement(DeviceRoute::Member), Requirement::OrgAdmin);
     }
 
-    /// A1-P6: only the admin route names a remover, and it names the caller.
+    /// S1, S2: the named org is always published; other orgs and the emails follow the rows gone.
     #[test]
-    fn test_only_the_admin_route_names_who_removed_the_device() {
-        assert_eq!(remover(DeviceRoute::Own, "ana@o2.ai"), None);
-        assert_eq!(
-            remover(DeviceRoute::Member, "admin@o2.ai"),
-            Some("admin@o2.ai")
-        );
-    }
-
-    /// A2b-R10, A2b-R11: the app keeps its session; the web and an admin end it everywhere.
-    #[test]
-    fn test_only_a_web_or_admin_removal_ends_the_session() {
-        for (route, from_app, want) in [
-            (DeviceRoute::Own, true, false),
-            (DeviceRoute::Own, false, true),
-            (DeviceRoute::Member, false, true),
-        ] {
-            assert_eq!(
-                ends_session(route, from_app),
-                want,
-                "{route:?} app={from_app}"
-            );
-        }
-    }
-
-    /// A1-P5/P8: every removal publishes; only one that removed a row then emails the owner.
-    #[test]
-    fn test_a_removal_always_publishes_and_emails_only_when_a_row_went() {
-        let d = device("d_1", "acme", "ana@o2.ai", "i_1");
-        let email = |removed_by: Option<&str>| {
+    fn test_a_removal_publishes_and_emails_once_per_org_whose_row_went() {
+        let here = device("d_1", "acme", "ana@o2.ai", "i_1");
+        let there = PushDevice {
+            device_name: "Work Pixel".into(),
+            ..device("d_2", "beta", "ana@o2.ai", "i_1")
+        };
+        let publish = |org: &str| RemovalAction::Publish(org.into());
+        let email = |org: &str, name: &str| {
             RemovalAction::Email(RemovalNotice {
+                org_id: org.into(),
                 owner: "ana@o2.ai".into(),
-                device_name: "Pixel 8".into(),
-                removed_by: removed_by.map(str::to_string),
+                device_name: name.into(),
             })
         };
-        let (publish, revoke) = (RemovalAction::Publish, RemovalAction::RevokeElsewhere);
-        for (deleted, found, removed_by, ends, want) in [
+        let revoke = RemovalAction::RevokeElsewhere;
+        for (why, removed, signs_out, want) in [
             (
-                true,
-                Some(&d),
-                None,
+                "the app",
+                vec![here.clone()],
                 false,
-                vec![publish.clone(), email(None)],
+                vec![publish("acme"), email("acme", "Pixel 8")],
+            ),
+            ("the app, no row", vec![], false, vec![publish("acme")]),
+            (
+                "the web, two orgs",
+                vec![there.clone(), here],
+                true,
+                vec![
+                    publish("acme"),
+                    publish("beta"),
+                    revoke.clone(),
+                    email("beta", "Work Pixel"),
+                    email("acme", "Pixel 8"),
+                ],
             ),
             (
+                "the web, only another org's row",
+                vec![there],
                 true,
-                Some(&d),
-                None,
-                true,
-                vec![publish.clone(), revoke.clone(), email(None)],
+                vec![
+                    publish("acme"),
+                    publish("beta"),
+                    revoke.clone(),
+                    email("beta", "Work Pixel"),
+                ],
             ),
             (
+                "the web, no row",
+                vec![],
                 true,
-                Some(&d),
-                Some("admin@o2.ai"),
-                true,
-                vec![publish.clone(), revoke.clone(), email(Some("admin@o2.ai"))],
-            ),
-            (false, Some(&d), None, false, vec![publish.clone()]),
-            (
-                false,
-                None,
-                None,
-                true,
-                vec![publish.clone(), revoke.clone()],
+                vec![publish("acme"), revoke],
             ),
         ] {
-            assert_eq!(
-                removal_actions(deleted, found, removed_by, ends),
-                want,
-                "deleted={deleted} removed_by={removed_by:?} ends={ends}"
-            );
+            assert_eq!(removal_actions("acme", &removed, signs_out), want, "{why}");
         }
     }
 
@@ -1215,7 +1153,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// A1-P5: delete own → removed and emailed; again → nothing; another's install → kept.
+    /// S2: the app's delete → removed and emailed; again → nothing; another's install → kept.
     #[tokio::test]
     async fn test_a_removal_deletes_only_the_owners_row_once() {
         if !meta_store().await {
@@ -1231,75 +1169,100 @@ pub(crate) mod tests {
                 .unwrap();
         }
 
-        let (deleted, _, actions) = remove_device(&org, "ana@o2.ai", "i_1", None, false)
-            .await
-            .unwrap();
-        assert!(deleted);
-        assert_eq!(actions.len(), 2, "a publish and an email: {actions:?}");
+        let from_app = async |install: &str| {
+            let app = MobileCaller {
+                session_id: "s_1".into(),
+                install_id: install.into(),
+            };
+            remove_device(&org, "ana@o2.ai", install, Some(&app))
+                .await
+                .unwrap()
+        };
+        let first = from_app("i_1").await;
+        assert!(first.deleted);
+        assert_eq!(first.actions.len(), 2, "a publish and an email: {first:?}");
 
-        let again = remove_device(&org, "ana@o2.ai", "i_1", None, false)
-            .await
-            .unwrap();
-        assert_eq!(again, (false, None, vec![RemovalAction::Publish]));
-
-        let others = remove_device(&org, "ana@o2.ai", "i_2", None, false)
-            .await
-            .unwrap();
-        assert_eq!(others, (false, None, vec![RemovalAction::Publish]));
+        let nothing = Removal {
+            deleted: false,
+            registration_id: None,
+            actions: vec![RemovalAction::Publish(org.clone())],
+        };
+        assert_eq!(from_app("i_1").await, nothing);
+        assert_eq!(from_app("i_2").await, nothing);
         assert_eq!(device_views(&org, "bo@o2.ai", 10).await.unwrap().len(), 1);
     }
 
-    /// A2a-R11: removing a device on the web ends that install's session and no other.
+    /// S1: a web removal deletes that install in every org and ends its session, and no other's.
     #[tokio::test]
-    async fn test_a_removal_ends_only_that_installs_session() {
+    async fn test_a_web_removal_signs_only_that_install_out_of_every_org() {
         use crate::request::mobile::tests::{live, paired};
 
         if !meta_store().await {
             return;
         }
         let org = format!("t_devices_session_{}", config::utils::time::now_micros());
+        let other_org = format!("{org}_b");
         let owner = format!("ana_{org}@o2.ai");
         let one = paired(&org, &owner, "i_1", "k1").await;
         let two = paired(&org, &owner, "i_2", "k2").await;
+        for (o, install) in [(&org, "i_1"), (&other_org, "i_1"), (&other_org, "i_2")] {
+            let row = device(&format!("{o}_{install}"), o, &owner, install);
+            infra::table::oncall_push_devices::put_replica(&row)
+                .await
+                .unwrap();
+        }
 
-        remove_device(&org, &owner, "i_1", None, true)
-            .await
-            .unwrap();
+        let removal = remove_device(&org, &owner, "i_1", None).await.unwrap();
 
+        assert!(removal.deleted);
+        assert_eq!(removal.registration_id, Some(format!("{org}_i_1")));
+        let count = |wanted: fn(&RemovalAction) -> bool| {
+            removal.actions.iter().filter(|a| wanted(a)).count()
+        };
+        assert_eq!(count(|a| matches!(a, RemovalAction::Publish(_))), 2);
+        assert_eq!(count(|a| matches!(a, RemovalAction::Email(_))), 2);
+        assert!(device_views(&org, &owner, 1).await.unwrap().is_empty());
+        let left = device_views(&other_org, &owner, 1).await.unwrap();
+        let left: Vec<_> = left.iter().map(|d| d.install_id.as_str()).collect();
+        assert_eq!(left, ["i_2"]);
         assert!(!live(&one).await, "the removed install's session ended");
         assert!(live(&two).await, "the other install's session stays");
     }
 
-    /// A2b-R10: a removal from the app itself deletes the row and keeps the session.
+    /// S2: a removal from the app deletes this org's row only and keeps the session.
     #[tokio::test]
-    async fn test_an_app_removal_keeps_the_session() {
-        use crate::request::mobile::tests::{live, paired};
-
+    async fn test_an_app_removal_keeps_the_session_and_the_other_orgs() {
         if !meta_store().await {
             return;
         }
         let org = format!("t_devices_app_remove_{}", config::utils::time::now_micros());
+        let other_org = format!("{org}_b");
         let owner = format!("ana_{org}@o2.ai");
-        let issued = paired(&org, &owner, "i_1", "k1").await;
-        infra::table::oncall_push_devices::put_replica(&device(
-            &format!("{org}_1"),
-            &org,
-            &owner,
-            "i_1",
-        ))
-        .await
-        .unwrap();
+        let app = app_caller(&org, &owner, "i_1", "k1").await;
+        for o in [&org, &other_org] {
+            infra::table::oncall_push_devices::put_replica(&device(
+                &format!("{o}_1"),
+                o,
+                &owner,
+                "i_1",
+            ))
+            .await
+            .unwrap();
+        }
 
-        let (deleted, _, actions) = remove_device(&org, &owner, "i_1", None, false)
+        let removal = remove_device(&org, &owner, "i_1", Some(&app))
             .await
             .unwrap();
 
-        assert!(deleted);
+        assert!(removal.deleted);
+        assert!(!removal.actions.contains(&RemovalAction::RevokeElsewhere));
+        assert!(device_views(&org, &owner, 1).await.unwrap().is_empty());
+        assert_eq!(device_views(&other_org, &owner, 1).await.unwrap().len(), 1);
+        let session = infra::table::mobile_sessions::get(&app.session_id).await;
         assert!(
-            !actions.contains(&RemovalAction::RevokeElsewhere),
-            "{actions:?}"
+            session.unwrap().unwrap().revoked_at.is_none(),
+            "the app stays signed in"
         );
-        assert!(live(&issued).await, "the app stays signed in");
     }
 
     fn register_body(extra: &str) -> String {
@@ -1395,6 +1358,36 @@ pub(crate) mod tests {
         assert!(device_views(&org, &owner, 1).await.unwrap().is_empty());
     }
 
+    /// A sign-out while a registration runs wins: the row it would have left could page forever.
+    #[tokio::test]
+    async fn test_register_during_a_sign_out_writes_nothing() {
+        if !meta_store().await {
+            return;
+        }
+        let now = config::utils::time::now_micros();
+        let org = format!("t_register_signout_{now}");
+        let owner = format!("ana_{org}@o2.ai");
+        let caller = app_caller(&org, &owner, "i_1", "k1").await;
+        let body = register_body(&with_key(1));
+        let call = RegisterCall {
+            org_id: &org,
+            install_id: "i_1",
+            caller: Some(&caller),
+            body: body.as_bytes(),
+        };
+        // `member` runs after the session was read and before the row is written.
+        let signs_out = async |_: &str, _: &str| {
+            infra::table::mobile_sessions::revoke_install(&owner, "i_1", now)
+                .await
+                .unwrap()
+        };
+
+        let got = register(call, "", now, signs_out).await.unwrap();
+
+        assert_eq!(got.unwrap_err(), RegisterError::SessionEnded);
+        assert!(device_views(&org, &owner, 1).await.unwrap().is_empty());
+    }
+
     /// A session revoked after admission is 401 at the write, which stores nothing.
     #[tokio::test]
     async fn test_register_on_a_revoked_session_is_refused_and_writes_nothing() {
@@ -1405,7 +1398,7 @@ pub(crate) mod tests {
         let owner = format!("ana_{org}@o2.ai");
         let caller = app_caller(&org, &owner, "i_1", "k1").await;
         let now = config::utils::time::now_micros();
-        infra::table::mobile_sessions::revoke(&caller.session_id, now)
+        infra::table::mobile_sessions::revoke_install(&owner, "i_1", now)
             .await
             .unwrap();
 
@@ -1445,38 +1438,42 @@ pub(crate) mod tests {
         assert!(device_views(&org, &owner, 1).await.unwrap().is_empty());
     }
 
-    /// [weak] tag: a failed revoke leaves the row deleted and the session live; a retry ends it.
+    /// [weak] tag: a web removal whose revoke or delete failed is finished, and told, by a retry.
     #[tokio::test]
-    async fn test_a_failed_removal_revoke_is_finished_by_a_retry() {
+    async fn test_a_failed_web_removal_is_finished_by_a_retry() {
         use infra::db::fail_writes_for_test as fail;
 
         if !meta_store().await {
             return;
         }
-        let org = format!("t_remove_retry_{}", config::utils::time::now_micros());
-        let owner = format!("ana_{org}@o2.ai");
-        let caller = app_caller(&org, &owner, "i_1", "k1").await;
-        let body = register_body(&with_key(1));
-        register_as(&org, "i_1", Some(&caller), body.as_bytes(), true)
-            .await
-            .unwrap();
-        let live = async || {
+        for (op, table) in [
+            ("UPDATE", "mobile_sessions"),
+            ("DELETE", "oncall_push_devices"),
+        ] {
+            let org = format!("t_remove_retry_{}", config::utils::time::now_micros());
+            let owner = format!("ana_{org}@o2.ai");
+            let caller = app_caller(&org, &owner, "i_1", "k1").await;
+            let body = register_body(&with_key(1));
+            register_as(&org, "i_1", Some(&caller), body.as_bytes(), true)
+                .await
+                .unwrap();
+
+            fail(op, table, "user_email", &owner, true).await;
+            let failed = remove_device(&org, &owner, "i_1", None).await;
+            fail(op, table, "user_email", &owner, false).await;
+            assert!(failed.is_err(), "{table}");
+            let left = device_views(&org, &owner, 1).await.unwrap();
+            assert_eq!(left.len(), 1, "{table}: the row waits for the retry");
+
+            let retried = remove_device(&org, &owner, "i_1", None).await.unwrap();
+            assert!(retried.deleted, "{table}");
+            assert_eq!(retried.actions.len(), 3, "{table}: {retried:?}");
             let session = infra::table::mobile_sessions::get(&caller.session_id).await;
-            session.unwrap().unwrap().revoked_at.is_none()
-        };
-
-        fail("UPDATE", "mobile_sessions", "user_email", &owner, true).await;
-        let failed = remove_device(&org, &owner, "i_1", None, true).await;
-        fail("UPDATE", "mobile_sessions", "user_email", &owner, false).await;
-        assert!(failed.is_err());
-        assert!(device_views(&org, &owner, 1).await.unwrap().is_empty());
-        assert!(live().await, "the session outlives the failed revoke");
-
-        let (deleted, ..) = remove_device(&org, &owner, "i_1", None, true)
-            .await
-            .unwrap();
-        assert!(!deleted);
-        assert!(!live().await, "the retry ends the session");
+            assert!(
+                session.unwrap().unwrap().revoked_at.is_some(),
+                "{table}: the retry ends the session"
+            );
+        }
     }
 
     /// From the app, only its own install may be removed; another is 403 `install_mismatch`.
@@ -1705,10 +1702,10 @@ pub(crate) mod tests {
         assert_eq!(reasons, [Some("replaced"), None]);
 
         assert!(
-            remove_device(&org, &owner, "i_old", None, false)
+            remove_device(&org, &owner, "i_old", Some(&old_app))
                 .await
                 .unwrap()
-                .0
+                .deleted
         );
         let fresh = put(&old_app, &with_key(3)).await;
         assert_ne!(fresh.id, old.id);
@@ -1748,14 +1745,14 @@ pub(crate) mod tests {
         let first = registration_id(register_body(&with_key(1))).await;
         let again = registration_id(register_body("").replace("tok-1", "tok-2")).await;
         assert_eq!(first, again, "a re-register keeps it");
-        remove_device(&org, &owner, "i_1", None, false)
+        remove_device(&org, &owner, "i_1", Some(&caller))
             .await
             .unwrap();
         let after = registration_id(register_body(&with_key(1))).await;
         assert_ne!(first, after, "a new row gets a new one");
     }
 
-    /// A5-R3: endpoints 8, 9 and 17 name the registration as the audit target when a row exists.
+    /// A5-R3: endpoints 8 and 9 name the registration as the audit target when a row exists.
     #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn test_register_and_removal_name_the_registration_as_the_audit_target() {
@@ -1784,20 +1781,11 @@ pub(crate) mod tests {
             Some(device.id.clone())
         );
 
-        let (deleted, registration_id, _) = remove_device(&org, &owner, "i_1", None, true)
-            .await
-            .unwrap();
-        assert_eq!(registration_id.as_deref(), Some(device.id.as_str()));
-        let res = removal_response(deleted, registration_id.as_deref());
-        assert_eq!(target(&res), Some(device.id));
-
-        let (deleted, registration_id, _) = remove_device(&org, &owner, "i_1", None, true)
-            .await
-            .unwrap();
-        assert_eq!(
-            target(&removal_response(deleted, registration_id.as_deref())),
-            None
-        );
+        for want in [Some(device.id), None] {
+            let removal = remove_device(&org, &owner, "i_1", None).await.unwrap();
+            let res = removal_response(removal.deleted, removal.registration_id.as_deref());
+            assert_eq!(target(&res), want);
+        }
     }
 
     /// A8-R10, A11-R5: no row reads as no notices; a row's notices pass through as stored.
@@ -1946,17 +1934,6 @@ pub(crate) mod tests {
     async fn test_list_member_devices_is_not_supported_without_enterprise() {
         let path = Path(("default".to_string(), "ana@o2.ai".to_string()));
         assert_not_supported(list_member_devices(path).await).await;
-    }
-
-    #[cfg(not(feature = "enterprise"))]
-    #[tokio::test]
-    async fn test_delete_member_device_is_not_supported_without_enterprise() {
-        let path = Path((
-            "default".to_string(),
-            "ana@o2.ai".to_string(),
-            "i_1".to_string(),
-        ));
-        assert_not_supported(delete_member_device(path).await).await;
     }
 
     #[cfg(not(feature = "enterprise"))]

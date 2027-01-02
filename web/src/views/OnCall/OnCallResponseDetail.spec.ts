@@ -195,7 +195,7 @@ const stubs = {
   },
   OnCallDeliveryLedger: {
     name: "OnCallDeliveryLedger",
-    props: ["records", "total", "loading"],
+    props: ["records", "total", "loading", "events"],
     template: "<div />",
   },
   OnCallReachAlarm: {
@@ -1745,7 +1745,7 @@ describe("OnCallResponseDetail — what the payload already knew", () => {
           rung_micros: 0,
           recipients: [],
           chased: false,
-          deduplicated: true,
+          deduplicated: false,
           response: {},
         }),
       );
@@ -1754,6 +1754,29 @@ describe("OnCallResponseDetail — what the payload already knew", () => {
       await flushPromises();
 
       expect(String(toastSpy.mock.calls.at(-1)![0].message)).toContain("reached nobody");
+    });
+
+    /// W9: a repeat paged nobody new, even though the answer names the step's people.
+    it("says a repeat paged nobody new", async () => {
+      const wrapper = await renderWith();
+      service.escalateNow.mockResolvedValue(
+        axiosReply({
+          escalated_to: "rung",
+          rung_micros: 0,
+          recipients: ["ana@o2.ai"],
+          chased: false,
+          deduplicated: true,
+          response: {},
+        }),
+      );
+
+      await wrapper.find('[data-test="oncall-response-escalate-btn"]').trigger("click");
+      await flushPromises();
+
+      expect(toastSpy).toHaveBeenLastCalledWith({
+        variant: "info",
+        message: "Already escalated a moment ago. Nobody new was paged.",
+      });
     });
 
     /// `ladder_exhausted` is a 200 on purpose — "there is nobody above you" is

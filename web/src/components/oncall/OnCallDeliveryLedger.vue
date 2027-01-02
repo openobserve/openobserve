@@ -28,14 +28,12 @@
 
     <template v-else>
       <div v-for="group in groups" :key="group.run" class="flex flex-col gap-1">
-        <!-- The boundary is the fact worth a header: everything under it was
-             sent by a DIFFERENT team's ladder than the group above. -->
         <span
           v-if="groups.length > 1"
           class="text-text-secondary text-xs"
           :data-test="`oncall-deliveries-run-${group.run}`"
         >
-          {{ t("oncall.deliveriesRun", { run: group.run }) }}
+          {{ runStartLine(group.run, events, nameOf, t) }}
         </span>
 
         <div
@@ -87,7 +85,7 @@
               class="text-text-secondary text-xs"
               data-test="oncall-delivery-device"
             >
-              {{ pushedDeviceLine(device, t) }}
+              {{ pushedDeviceLine(device, phoneReport(row, device, events), t) }}
             </li>
           </ul>
         </div>
@@ -152,11 +150,12 @@ import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import OnCallPersonName from "@/components/oncall/OnCallPersonName.vue";
 import OInnerLoading from "@/lib/feedback/InnerLoading/OInnerLoading.vue";
-import type { Channel, DeliveryRecord } from "@/ts/interfaces/oncall";
+import { useOrgUserNames } from "@/composables/useOrgUserNames";
+import type { Channel, DeliveryRecord, OnCallResponseEvent } from "@/ts/interfaces/oncall";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { formatMicrosDuration } from "@/utils/formatters";
 import { sentTemplatesText } from "@/utils/alerts/notificationKinds";
-import { pushedDeviceLine } from "@/utils/oncall";
+import { phoneReport, pushedDeviceLine, runStartLine } from "@/utils/oncall";
 
 const props = withDefaults(
   defineProps<{
@@ -164,17 +163,24 @@ const props = withDefaults(
     /** The server's pre-truncation count, never `records.length`. */
     total?: number;
     loading?: boolean;
+    /** The page's timeline: why each run started, and what the phones reported. */
+    events?: OnCallResponseEvent[];
   }>(),
-  { records: () => [], total: 0, loading: false },
+  {
+    records: () => [],
+    total: 0,
+    loading: false,
+    events: () => [],
+  },
 );
 
 const { t } = useI18nTyped();
+const { nameOf } = useOrgUserNames();
 
 /// The engine's own split (`is_broadcast`): webhook is a room the whole team watches; email is one person's inbox. Typed on the record, never parsed from the recipient.
 const BROADCAST_CHANNELS = new Set<Channel>(["webhook"]);
 
-/// Newest run first — the current climb is the one being worked; the previous
-/// team's sends are context underneath it.
+/// Newest run first: the current climb is the one being worked.
 const groups = computed(() => {
   const byRun = new Map<number, DeliveryRecord[]>();
   for (const row of props.records) {

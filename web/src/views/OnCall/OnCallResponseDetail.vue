@@ -646,6 +646,7 @@
                       <OnCallDeliveryLedger
                         :records="deliveries"
                         :total="deliveriesTotal"
+                        :events="events"
                         :loading="deliveriesLoading"
                       />
                     </div>
@@ -2109,6 +2110,9 @@ function escalateOutcome(result: EscalateResult | undefined): {
 } {
   if (result?.escalated_to === "ladder_exhausted") {
     return { variant: "info", message: t("oncall.escalateExhausted", { team: teamName.value }) };
+  }
+  if (result?.escalated_to === "rung" && result.deduplicated) {
+    return { variant: "info", message: t("oncall.escalateRepeated") };
   }
   const reached = result?.escalated_to === "rung" ? result.recipients : [];
   if (!reached.length) {

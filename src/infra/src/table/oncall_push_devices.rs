@@ -15,13 +15,15 @@
 
 //! Mobile-app installs registered for on-call pages, one row per (org, person, install).
 
-use config::meta::oncall::{PushDevice, REPLACED, device_reachable, replacement_targets};
+use config::meta::oncall::{
+    PushDevice, REPLACED, device_reachable, replacement_targets, settle_registration,
+};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
-    TransactionTrait, sea_query::Expr,
+    QuerySelect, Select, TransactionTrait, sea_query::Expr,
 };
 
-use super::entity::oncall_push_devices;
+use super::entity::{mobile_sessions, oncall_push_devices};
 use crate::{db::get_orm_client_rw, errors};
 
 /// A registration "It rang" just verified, and the rows it replaced, as stored.
@@ -50,17 +52,17 @@ pub async fn put_replica(device: &PushDevice) -> Result<(), errors::Error> {
     put_replica_in(get_orm_client_rw().await, device).await
 }
 
-/// Deletes one person's install in every org; returns those orgs, oldest row first. [strong]
+/// Deletes one person's install in every org; returns the deleted rows, oldest first. [strong]
 pub async fn delete_install(
     user_email: &str,
     install_id: &str,
-) -> Result<Vec<String>, errors::Error> {
+) -> Result<Vec<PushDevice>, errors::Error> {
     delete_install_in(get_orm_client_rw().await, user_email, install_id).await
 }
 
-/// Writes the caller's own registration, replacing its install's row under another id. [strong]
-pub async fn upsert_own(device: &PushDevice) -> Result<(), errors::Error> {
-    put_replica_in(get_orm_client_rw().await, device).await
+/// Writes a registration under its live session and returns the row; `None` if it ended. [strong]
+pub async fn upsert_in_session(device: &PushDevice) -> Result<Option<PushDevice>, errors::Error> {
+    upsert_in_session_in(get_orm_client_rw().await, device).await
 }
 
 /// Disables the install row still holding `push_token`; `false` when there is none. [strong]
@@ -127,6 +129,15 @@ async fn list_for_in<C: ConnectionTrait>(
         .collect())
 }
 
+/// Locks one person's rows in one org, in id order so that two writers never wait in a ring.
+fn locked_rows(org_id: &str, user_email: &str) -> Select<oncall_push_devices::Entity> {
+    oncall_push_devices::Entity::find()
+        .filter(oncall_push_devices::Column::OrgId.eq(org_id))
+        .filter(oncall_push_devices::Column::UserEmail.eq(user_email.to_lowercase()))
+        .order_by_asc(oncall_push_devices::Column::Id)
+        .lock_exclusive()
+}
+
 async fn get_by_id_in<C: ConnectionTrait>(
     conn: &C,
     id: &str,
@@ -152,12 +163,44 @@ async fn set_verified_in<C: ConnectionTrait>(
     Ok(updated.rows_affected > 0)
 }
 
+async fn upsert_in_session_in<C: TransactionTrait>(
+    db: &C,
+    device: &PushDevice,
+) -> Result<Option<PushDevice>, errors::Error> {
+    let txn = db.begin().await?;
+    // Locked, so a sign-out either is seen here or deletes the row written here.
+    let session = mobile_sessions::Entity::find()
+        .filter(mobile_sessions::Column::Id.eq(device.session_id.as_deref()))
+        .filter(mobile_sessions::Column::RevokedAt.is_null())
+        .lock_exclusive()
+        .one(&txn)
+        .await?;
+    if session.is_none() {
+        return Ok(None);
+    }
+    locked_rows(&device.org_id, &device.user_email)
+        .all(&txn)
+        .await?;
+    let rows = list_for_in(&txn, &device.org_id, &device.user_email).await?;
+    let settled = settle_registration(device, &rows);
+    put_replica_in(&txn, &settled).await?;
+    txn.commit().await?;
+    Ok(Some(settled))
+}
+
 async fn verify_and_replace_in<C: TransactionTrait>(
     db: &C,
     id: &str,
     at: i64,
 ) -> Result<Option<Verified>, errors::Error> {
     let txn = db.begin().await?;
+    let Some(found) = get_by_id_in(&txn, id).await? else {
+        return Ok(None);
+    };
+    // Before the first write, so a phone coming back is either seen here or sees this one verified.
+    locked_rows(&found.org_id, &found.user_email)
+        .all(&txn)
+        .await?;
     if !set_verified_in(&txn, id, at).await? {
         return Ok(None);
     }
@@ -232,10 +275,10 @@ async fn delete_install_in<C: TransactionTrait>(
     db: &C,
     user_email: &str,
     install_id: &str,
-) -> Result<Vec<String>, errors::Error> {
+) -> Result<Vec<PushDevice>, errors::Error> {
     let email = user_email.to_lowercase();
     let txn = db.begin().await?;
-    let orgs = oncall_push_devices::Entity::find()
+    let deleted = oncall_push_devices::Entity::find()
         .filter(oncall_push_devices::Column::UserEmail.eq(&email))
         .filter(oncall_push_devices::Column::InstallId.eq(install_id))
         .order_by_asc(oncall_push_devices::Column::CreatedAt)
@@ -243,7 +286,7 @@ async fn delete_install_in<C: TransactionTrait>(
         .all(&txn)
         .await?
         .into_iter()
-        .map(|d| d.org_id)
+        .map(to_device)
         .collect();
     oncall_push_devices::Entity::delete_many()
         .filter(oncall_push_devices::Column::UserEmail.eq(&email))
@@ -251,7 +294,7 @@ async fn delete_install_in<C: TransactionTrait>(
         .exec(&txn)
         .await?;
     txn.commit().await?;
-    Ok(orgs)
+    Ok(deleted)
 }
 
 async fn delete_for_user_in_org_in<C: TransactionTrait>(
@@ -261,10 +304,11 @@ async fn delete_for_user_in_org_in<C: TransactionTrait>(
 ) -> Result<Vec<String>, errors::Error> {
     let email = user_email.to_lowercase();
     let txn = db.begin().await?;
-    let installs = list_for_in(&txn, org_id, &email)
+    let installs = locked_rows(org_id, &email)
+        .all(&txn)
         .await?
         .into_iter()
-        .map(|d| d.install_id)
+        .map(|row| row.install_id)
         .collect();
     oncall_push_devices::Entity::delete_many()
         .filter(oncall_push_devices::Column::OrgId.eq(org_id))
@@ -361,7 +405,7 @@ fn to_model(d: &PushDevice) -> oncall_push_devices::Model {
 
 #[cfg(test)]
 mod tests {
-    use sea_orm::{ConnectOptions, Database, DatabaseConnection, Schema};
+    use sea_orm::{ConnectOptions, Database, DatabaseConnection, QueryTrait, Schema};
 
     use super::*;
 
@@ -691,7 +735,7 @@ mod tests {
         assert_eq!(get_by_id_in(&db, "d_1").await.unwrap(), Some(row));
     }
 
-    /// A2a-R10: sign-out deletes the person's install in every org and names each org once.
+    /// A2a-R10: sign-out deletes the person's install in every org and returns each row once.
     #[tokio::test]
     async fn test_delete_install_removes_that_install_in_every_org() {
         let db = db().await;
@@ -704,9 +748,10 @@ mod tests {
             put_replica_in(&db, &d).await.unwrap();
         }
 
-        let orgs = delete_install_in(&db, "Ana@o2.ai", "i_1").await.unwrap();
+        let deleted = delete_install_in(&db, "Ana@o2.ai", "i_1").await.unwrap();
 
-        assert_eq!(orgs, vec!["acme", "beta"]);
+        let deleted: Vec<_> = deleted.into_iter().map(|d| d.id).collect();
+        assert_eq!(deleted, ["d_1", "d_2"]);
         assert_eq!(ids(&db, "acme", "ana@o2.ai").await, vec!["d_3"]);
         assert!(ids(&db, "beta", "ana@o2.ai").await.is_empty());
         assert_eq!(ids(&db, "acme", "bo@o2.ai").await, vec!["d_4"]);
@@ -780,6 +825,59 @@ mod tests {
                 .await
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    /// O1: a phone that comes back after the person's next one was verified stays off as replaced.
+    #[tokio::test]
+    async fn test_a_phone_that_comes_back_never_rings_beside_its_successor() {
+        let db = crate::table::mobile_sessions::tests::db().await;
+        let session = crate::table::mobile_sessions::tests::session("s_1", "i_old", "a", "r");
+        crate::table::mobile_sessions::upsert_in(&db, &session)
+            .await
+            .unwrap();
+        put_replica_in(&db, &verified("old", "acme", "ana@o2.ai", "i_old"))
+            .await
+            .unwrap();
+        put_replica_in(&db, &device("new", "acme", "ana@o2.ai", "i_new"))
+            .await
+            .unwrap();
+        // Planned while the old phone was on; the rest happens before it is written.
+        let planned = PushDevice {
+            session_id: Some("s_1".into()),
+            push_token: "tok_2".into(),
+            ..verified("old", "acme", "ana@o2.ai", "i_old")
+        };
+        assert!(
+            disable_in(&db, "acme", "ana@o2.ai", "i_old", "tok", "app_removed", 7)
+                .await
+                .unwrap()
+        );
+        verify_and_replace_in(&db, "new", 9).await.unwrap().unwrap();
+
+        let written = upsert_in_session_in(&db, &planned).await.unwrap().unwrap();
+
+        assert_eq!(
+            get_by_id_in(&db, "old").await.unwrap(),
+            Some(written.clone())
+        );
+        assert_eq!(written.push_token, "tok_2");
+        assert!(!written.enabled);
+        assert_eq!(written.disabled_reason.as_deref(), Some("replaced"));
+        let new = get_by_id_in(&db, "new").await.unwrap().unwrap();
+        assert!(device_reachable(&new));
+    }
+
+    /// O1: a register and a verification of the same person wait for each other on Postgres.
+    #[test]
+    fn test_a_persons_rows_are_locked_in_one_order_on_postgres() {
+        let sql = locked_rows("acme", "Ana@o2.ai")
+            .build(sea_orm::DbBackend::Postgres)
+            .to_string();
+        assert!(sql.contains("'ana@o2.ai'"), "{sql}");
+        assert!(
+            sql.ends_with(r#"ORDER BY "oncall_push_devices"."id" ASC FOR UPDATE"#),
+            "{sql}"
         );
     }
 

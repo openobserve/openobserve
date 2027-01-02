@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import OnCallDeliveryLedger from "@/components/oncall/OnCallDeliveryLedger.vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
-import type { DeliveryRecord } from "@/ts/interfaces/oncall";
+import type { DeliveryRecord, OnCallResponseEvent } from "@/ts/interfaces/oncall";
 
 const stubs = {
   OTag: { name: "OTag", template: "<span><slot /></span>" },
@@ -41,9 +41,13 @@ function row(over: Partial<DeliveryRecord> = {}): DeliveryRecord {
   } as DeliveryRecord;
 }
 
-function render(records: DeliveryRecord[], total = records.length) {
+function render(
+  records: DeliveryRecord[],
+  total = records.length,
+  events: OnCallResponseEvent[] = [],
+) {
   return mount(OnCallDeliveryLedger, {
-    props: { records, total },
+    props: { records, total, events },
     global: { plugins: [i18n], stubs },
   });
 }
@@ -149,6 +153,23 @@ describe("OnCallDeliveryLedger", () => {
     );
   });
 
+  /// W7: each group says why its run started.
+  it("heads each run with why it started", () => {
+    const wrapper = render([row(), row({ ladder_run: 2 })], 2, [
+      {
+        kind: "handoff",
+        at: 1,
+        actor: "ana@o2.ai",
+        body: "ana@o2.ai handed off to dan@o2.ai",
+        ladder_run: 2,
+      },
+    ]);
+    expect(wrapper.find('[data-test="oncall-deliveries-run-1"]').text()).toBe("First page");
+    expect(wrapper.find('[data-test="oncall-deliveries-run-2"]').text()).toBe(
+      "Handed off to dan@o2.ai",
+    );
+  });
+
   /// The server truncates and says so via `total`; the panel must not vouch
   /// for completeness it does not have.
   it("says when the server sent fewer rows than exist", () => {
@@ -176,5 +197,21 @@ describe("OnCallDeliveryLedger", () => {
       .map((line) => line.text());
     expect(lines).toEqual(["Pixel 8: sent", "iPad: not sent"]);
     expect(wrapper.html()).not.toContain("reg_secret");
+  });
+
+  /// W6: the phone's own report replaces "sent".
+  it("shows what the phone reported", () => {
+    const phone = { registration_id: "reg_1", device_name: "Pixel 8" };
+    const sent = row({ channel: "push", devices: [{ ...phone, status: "accepted" }] });
+    const wrapper = render([sent], 1, [
+      {
+        kind: "device_receipt",
+        at: sent.at + 5,
+        actor: "ana@o2.ai",
+        body: "Rang on Pixel 8",
+        devices: [{ ...phone, status: "rang", sent_at: sent.at }],
+      },
+    ]);
+    expect(wrapper.find('[data-test="oncall-delivery-device"]').text()).toBe("Pixel 8: rang");
   });
 });

@@ -219,6 +219,7 @@
               <OnCallCoverageStrip
                 :rotations="schedule?.rotations ?? []"
                 :unreachable="unreachableEmails"
+                :on-call-now="onCallNow"
                 :timezone="team?.timezone ?? 'UTC'"
                 :days="COVERAGE_DAYS"
               />

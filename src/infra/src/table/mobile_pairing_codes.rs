@@ -23,7 +23,7 @@ use config::{
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, EntityTrait, PaginatorTrait,
-    QueryFilter, QuerySelect, TransactionTrait, sea_query::Expr,
+    QueryFilter, QueryOrder, QuerySelect, TransactionTrait, sea_query::Expr,
 };
 
 use super::entity::mobile_pairing_codes::{self, Column, Entity};
@@ -33,11 +33,11 @@ use crate::{db::get_orm_client_rw, errors};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CreateOutcome {
     Created,
-    /// The person already holds the maximum of open codes (MD-20).
+    /// Phones have claimed each of the person's open codes, already the maximum (MD-20).
     CapReached,
 }
 
-/// Purges the owner's codes ended over a day ago, then stores `row` unless the cap is hit. [strong]
+/// Stores `row`, at the cap in place of the person's oldest unused code. [strong]
 pub async fn create_capped(row: &PairingRow, now: i64) -> Result<CreateOutcome, errors::Error> {
     create_capped_in(get_orm_client_rw().await, row, now).await
 }
@@ -116,7 +116,9 @@ async fn create_capped_in<C: TransactionTrait>(
         .filter(Column::SpentAt.is_null())
         .count(&txn)
         .await?;
-    let outcome = if open >= MAX_OPEN_CODES {
+    let full =
+        open >= MAX_OPEN_CODES && !cancel_oldest_unused(&txn, &model.user_email, now).await?;
+    let outcome = if full {
         CreateOutcome::CapReached
     } else {
         mobile_pairing_codes::ActiveModel::from(model)
@@ -127,6 +129,55 @@ async fn create_capped_in<C: TransactionTrait>(
     };
     txn.commit().await?;
     Ok(outcome)
+}
+
+/// Ends the oldest open code no phone has claimed; `false` when there is none.
+async fn cancel_oldest_unused<C: ConnectionTrait>(
+    conn: &C,
+    user_email: &str,
+    now: i64,
+) -> Result<bool, errors::Error> {
+    let unused: Vec<String> = Entity::find()
+        .select_only()
+        .column(Column::Id)
+        .filter(Column::UserEmail.eq(user_email))
+        .filter(open_unclaimed(now))
+        .order_by_asc(Column::CreatedAt)
+        .order_by_asc(Column::Id)
+        .into_tuple()
+        .all(conn)
+        .await?;
+    for id in unused {
+        // A phone may have claimed it since the read.
+        if cancel_unused(conn, &id, now).await? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Ends the code by expiry; `false` when a phone claimed it or it was already over.
+async fn cancel_unused<C: ConnectionTrait>(
+    conn: &C,
+    id: &str,
+    now: i64,
+) -> Result<bool, errors::Error> {
+    // Not burned, which reads as two phones trying it, nor deleted, which reads as still waiting.
+    let ended = Entity::update_many()
+        .col_expr(Column::ExpiresAt, Expr::value(now))
+        .filter(Column::Id.eq(id))
+        .filter(open_unclaimed(now))
+        .exec(conn)
+        .await?;
+    Ok(ended.rows_affected == 1)
+}
+
+/// A code that still waits for its first phone at `now`.
+fn open_unclaimed(now: i64) -> Condition {
+    Condition::all()
+        .add(Column::ExpiresAt.gt(now))
+        .add(Column::BurnedAt.is_null())
+        .add(Column::Claim.is_null())
 }
 
 async fn get_by_hash_in<C: ConnectionTrait>(
@@ -304,7 +355,7 @@ fn to_model(r: &PairingRow) -> Result<mobile_pairing_codes::Model, errors::Error
 #[cfg(test)]
 mod tests {
     use config::meta::oncall::pairing::{
-        CODE_TTL_MICROS, ENDED_SESSION_KEPT_MICROS, SessionDevice, hash_secret,
+        CODE_TTL_MICROS, ENDED_SESSION_KEPT_MICROS, PairingState, SessionDevice, hash_secret, state,
     };
     use sea_orm::DatabaseConnection;
 
@@ -362,9 +413,9 @@ mod tests {
             .unwrap()
     }
 
-    /// A2a-R2: three open codes in any org cap the fourth; ended ones do not count.
+    /// A2a-R2, O2: a fourth open code in any org cancels the oldest unused; ended ones don't count.
     #[tokio::test]
-    async fn test_the_fourth_open_code_is_refused_and_ended_ones_do_not_count() {
+    async fn test_a_fourth_open_code_cancels_the_oldest_unused_one() {
         let db = db().await;
         put(&db, code("old", "ana@o2.ai", NOW - CODE_TTL_MICROS)).await;
         put(
@@ -387,7 +438,7 @@ mod tests {
         for (i, org) in ["acme", "beta", "gamma"].into_iter().enumerate() {
             let row = PairingRow {
                 org_id: org.into(),
-                ..code(&format!("open_{i}"), "Ana@o2.ai", NOW)
+                ..code(&format!("open_{i}"), "Ana@o2.ai", NOW - 10 + i as i64)
             };
             assert_eq!(
                 create_capped_in(&db, &row, NOW).await.unwrap(),
@@ -395,12 +446,60 @@ mod tests {
             );
         }
 
+        let claim = claim_of("i_1", "k1");
+        assert!(claim_in(&db, "open_0", &claim, 7, NOW).await.unwrap());
+
+        let fourth = code("open_3", "ana@o2.ai", NOW);
+        assert_eq!(
+            create_capped_in(&db, &fourth, NOW).await.unwrap(),
+            CreateOutcome::Created
+        );
+        let mut states = vec![];
+        for id in ["open_0", "open_1", "open_2", "open_3"] {
+            states.push(state(&read(&db, id).await, NOW));
+        }
+        assert_eq!(states[0], PairingState::PendingApproval, "claimed");
+        assert_eq!(states[1], PairingState::Expired, "the oldest unused");
+        assert_eq!(states[2..], [PairingState::Waiting, PairingState::Waiting]);
+        let bo = get_for_owner_in(&db, "other", "bo@o2.ai").await.unwrap();
+        assert_eq!(state(&bo.unwrap(), NOW), PairingState::Waiting);
+    }
+
+    /// O2: only a code that is still open and unclaimed counts as cancelled.
+    #[tokio::test]
+    async fn test_cancelling_a_code_that_is_over_changes_nothing() {
+        let db = db().await;
+        put(&db, code("ended", "ana@o2.ai", NOW - CODE_TTL_MICROS)).await;
+        put(&db, code("claimed", "ana@o2.ai", NOW)).await;
+        put(&db, code("open", "ana@o2.ai", NOW)).await;
+        let claim = claim_of("i_1", "k1");
+        assert!(claim_in(&db, "claimed", &claim, 7, NOW).await.unwrap());
+
+        for (id, want) in [("ended", false), ("claimed", false), ("open", true)] {
+            let before = read(&db, id).await;
+            assert_eq!(cancel_unused(&db, id, NOW).await.unwrap(), want, "{id}");
+            assert_eq!(read(&db, id).await != before, want, "{id}");
+        }
+    }
+
+    /// O2: a claimed code is never cancelled, so three claimed ones refuse the next.
+    #[tokio::test]
+    async fn test_three_claimed_codes_refuse_the_next() {
+        let db = db().await;
+        for id in ["open_0", "open_1", "open_2"] {
+            put(&db, code(id, "ana@o2.ai", NOW)).await;
+            let claim = claim_of("i_1", "k1");
+            assert!(claim_in(&db, id, &claim, 7, NOW).await.unwrap());
+        }
+
         let fourth = code("open_3", "ana@o2.ai", NOW);
         assert_eq!(
             create_capped_in(&db, &fourth, NOW).await.unwrap(),
             CreateOutcome::CapReached
         );
-        assert!(!ids(&db).await.iter().any(|i| i == "open_3"));
+        assert_eq!(ids(&db).await, ["open_0", "open_1", "open_2"]);
+        let first = read(&db, "open_0").await;
+        assert_eq!(state(&first, NOW), PairingState::PendingApproval);
     }
 
     /// A2a-R2 (Q8): a create purges the caller's codes that ended more than a day ago.

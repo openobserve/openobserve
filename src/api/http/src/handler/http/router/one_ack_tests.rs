@@ -1976,6 +1976,85 @@ async fn the_member_and_leave_impact_routes_answer_in_their_shape() {
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
 }
 
+/// O4: an on-call answer is never cached, whether it is data, a refusal or the app's.
+async fn every_oncall_answer_says_no_store() {
+    let basic = BASE64_STANDARD.encode(format!("{}:{PASSWORD}", admin()));
+    let my_teams = format!("/api/{}/oncall/my/teams", org());
+    let stream_named_oncall = format!("/api/{}/oncall/_values", org());
+    for (method, uri, auth, want, header) in [
+        (
+            Method::GET,
+            my_teams.as_str(),
+            true,
+            StatusCode::OK,
+            Some("no-store"),
+        ),
+        (
+            Method::GET,
+            my_teams.as_str(),
+            false,
+            StatusCode::UNAUTHORIZED,
+            Some("no-store"),
+        ),
+        (
+            Method::GET,
+            stream_named_oncall.as_str(),
+            false,
+            StatusCode::UNAUTHORIZED,
+            None,
+        ),
+        (
+            Method::DELETE,
+            "/api/v1/mobile/session",
+            false,
+            StatusCode::UNAUTHORIZED,
+            Some("no-store"),
+        ),
+    ] {
+        let mut request = Request::builder().method(method).uri(uri);
+        if auth {
+            request = request.header("Authorization", format!("Basic {basic}"));
+        }
+        let response = app()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), want, "{uri}");
+        assert_eq!(
+            response
+                .headers()
+                .get("cache-control")
+                .map(|v| v.to_str().unwrap()),
+            header,
+            "{uri} {want}"
+        );
+    }
+}
+
+/// O7: only the app's acknowledge is marked, and never as someone else's.
+async fn an_ack_from_the_app_says_so_on_the_timeline() {
+    let line = |page_id: String| async move {
+        oncall_responses::list_events(&page_id)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|e| e.kind == ResponseEventKind::Ack)
+            .map(|e| e.body)
+    };
+    let owner = team("o7", &[member()]).await;
+    for (source, ending) in [
+        (AckSource::Mobile, "acknowledged from the mobile app"),
+        (AckSource::Oncall, "acknowledged"),
+    ] {
+        let alert_id = firing_alert(&format!("o7 {source:?}")).await;
+        let response = alert_page(&alert_id, Some(&owner)).await;
+        let problem = ack::problem_of_page(org(), &response.id).await.unwrap();
+        ack::acknowledge(&problem, member(), source).await.unwrap();
+        let want = format!("{} {ending}", member());
+        assert_eq!(line(response.id).await, Some(want));
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn one_ack_end_to_end() {
     // Boxed: inline, debug builds give each step its own slot here and overflow a 2 MB thread.
@@ -2027,4 +2106,6 @@ async fn one_ack_end_to_end() {
     Box::pin(a_resolve_ends_the_firings_its_page_covered_up_to_its_close()).await;
     Box::pin(a_resent_incident_resolve_repairs_its_pages()).await;
     Box::pin(the_member_and_leave_impact_routes_answer_in_their_shape()).await;
+    Box::pin(every_oncall_answer_says_no_store()).await;
+    Box::pin(an_ack_from_the_app_says_so_on_the_timeline()).await;
 }

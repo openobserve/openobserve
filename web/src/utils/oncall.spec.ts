@@ -30,8 +30,10 @@ import {
   kindLabelKey,
   pushFlag,
   pushHint,
+  phoneReport,
   pushedDeviceLine,
-  ringThroughLine,
+  reachLine,
+  runStartLine,
   signOutLine,
   staleLine,
   DEFAULT_ACTIVITY_KINDS,
@@ -2721,8 +2723,13 @@ describe("mobile app lines (A6)", () => {
     verified_at: 5 as number | null,
     disabled_reason: null as string | null,
     not_loud: false,
+    platform: 2,
+    ring_through: 2,
+    critical_alerts: true,
+    health: null as string | null,
     ...over,
   });
+  const notificationsOff = '{"v":1,"failing":["notifications"]}';
 
   /// A6-R8: the first true of disabled, unverified, not loud names the phone's status.
   it.each([
@@ -2734,19 +2741,38 @@ describe("mobile app lines (A6)", () => {
     ],
     [{ disabled_reason: "replaced" }, "Not reachable: replaced by a newer phone", "error-soft"],
     [{ disabled_reason: "a_newer_reason" }, "Not reachable", "error-soft"],
+    [{ enabled: false }, "Not reachable", "error-soft"],
     [{ verified_at: null }, "Not verified: send a test and tap It rang", "amber-soft"],
-    [{ not_loud: true }, "Reachable, not loud", "warning-soft"],
     [{}, "Verified", "success-soft"],
   ])("device status %o", (over, label, variant) => {
     expect(deviceStatus(view(over), t)).toEqual({ label, variant });
   });
 
+  /// W5: a quiet phone has one statement and no chip beside it to disagree with.
+  it("gives a quiet phone no status chip", () => {
+    expect(deviceStatus(view({ not_loud: true }), t)).toBeNull();
+  });
+
+  /// W5: one line out of reachability and ring-through; off and unverified phones get no pages, so no ring line.
   it.each([
-    [1, "Rings for P1, P2"],
-    [2, "Rings for every page"],
-    [3, "Never rings out loud"],
-  ])("ring-through %i", (n, line) => {
-    expect(ringThroughLine(n, t)).toBe(line);
+    [{ ring_through: 1 }, "Rings for P1, P2"],
+    [{ ring_through: 2 }, "Rings for every page"],
+    [{ disabled_reason: "replaced" }, null],
+    [{ enabled: false }, null],
+    [{ verified_at: null }, null],
+    [{ not_loud: true, ring_through: 3 }, "Never rings out loud"],
+    [
+      { not_loud: true, platform: 1, critical_alerts: false },
+      "Shows every page, but not through silent mode: Critical Alerts are off.",
+    ],
+    [
+      { not_loud: true, platform: 1, critical_alerts: false, health: notificationsOff },
+      "Notifications are off on this phone, so pages do not show on it.",
+    ],
+    [{ not_loud: true, health: '{"v":2,"failing":["notifications"]}' }, "Reachable, not loud"],
+    [{ not_loud: true, health: "not json" }, "Reachable, not loud"],
+  ])("reach line %o", (over, line) => {
+    expect(reachLine(view(over), t)).toBe(line);
   });
 
   /// A6-R8: signed out, signing out within 14 days, or nothing to say.
@@ -2757,7 +2783,16 @@ describe("mobile app lines (A6)", () => {
     [NOW + 14 * MICROS_PER_DAY, "Signs out in 14 days"],
     [NOW + 15 * MICROS_PER_DAY, null],
   ])("sign-out line at %s", (at, line) => {
-    expect(signOutLine(at, NOW, t)).toBe(line);
+    expect(signOutLine(view({ signs_out_at: at }), NOW, t)).toBe(line);
+  });
+
+  /// W5: "still rings" is only said of a phone that rings; a phone that is off says nothing more.
+  it.each([
+    [{ not_loud: true }, "Signed out of the app"],
+    [{ verified_at: null }, "Signed out of the app"],
+    [{ disabled_reason: "app_removed" }, null],
+  ])("signed-out line of %o", (over, line) => {
+    expect(signOutLine(view({ signs_out_at: null, ...over }), NOW, t)).toBe(line);
   });
 
   /// A8-R1: a stale phone says how many whole days since it was last seen.
@@ -2766,8 +2801,9 @@ describe("mobile app lines (A6)", () => {
     [{ stale: true, last_seen_at: NOW - 31 * MICROS_PER_DAY + 1 }, "Not seen for 30 days"],
     [{ stale: false, last_seen_at: NOW - 40 * MICROS_PER_DAY }, null],
     [{ stale: true, last_seen_at: null }, null],
+    [{ stale: true, last_seen_at: 0, disabled_reason: "app_removed" }, null],
   ])("stale line %o", (device, line) => {
-    expect(staleLine(device, NOW, t)).toBe(line);
+    expect(staleLine(view(device), NOW, t)).toBe(line);
   });
 
   /// A6-R9, A8-R3: one flag per member: not loud, signed out, stale, then a near sign-out.
@@ -2822,10 +2858,65 @@ describe("mobile app lines (A6)", () => {
 
   /// A6-R11: a device line names the phone and whether it was sent, never its id.
   it.each([
-    ["accepted", "Pixel 8: sent"],
-    ["unavailable", "Pixel 8: not sent"],
-  ])("pushed device %s", (status, line) => {
+    ["accepted", null, "Pixel 8: sent"],
+    ["unavailable", null, "Pixel 8: not sent"],
+    ["accepted", "rang", "Pixel 8: rang"],
+    ["accepted", "delivered", "Pixel 8: delivered"],
+  ] as const)("pushed device %s, reported %s", (status, reported, line) => {
     const d = { registration_id: "reg_secret", device_name: "Pixel 8", status };
-    expect(pushedDeviceLine(d, t)).toBe(line);
+    expect(pushedDeviceLine(d, reported, t)).toBe(line);
+  });
+
+  /// W6: a phone's report belongs to its latest push before it, in the same run.
+  /// W6: the report carries the time of the push it is about.
+  describe("phoneReport", () => {
+    const phone = (status: string, sent_at?: number, registration_id = "reg_1") => ({
+      registration_id,
+      device_name: "Pixel 8",
+      status,
+      sent_at,
+    });
+
+    it.each([
+      ["rang wins over delivered", [phone("delivered", 10), phone("rang", 10)], "rang"],
+      ["only delivered", [phone("delivered", 10)], "delivered"],
+      ["no report", [], null],
+      ["another push's report", [phone("rang", 50)], null],
+      ["another phone's report", [phone("rang", 10, "reg_2")], null],
+      ["a report from a server that sent no time", [phone("rang")], null],
+    ])("%s", (_name, reports, want) => {
+      const events = reports.map((d) => ({ kind: "device_receipt", at: 11, devices: [d] })) as any;
+      expect(phoneReport({ at: 10 }, phone("accepted"), events)).toBe(want);
+    });
+  });
+
+  /// W7: only the line the server tagged with a run says why that run started.
+  it.each([
+    [1, [], "First page"],
+    [2, [["handoff", "ana@o2.ai handed off to dan@o2.ai", 2]], "Handed off to Dan"],
+    [
+      2,
+      [["handoff", "ana@o2.ai handed off to Checkout: line 1\nline 2", 2]],
+      "Handed off to Checkout",
+    ],
+    // A team's name that holds ": " ends there, as in the timeline.
+    [
+      2,
+      [["handoff", "ana@o2.ai handed off to Payments: EU: over to you", 2]],
+      "Handed off to Payments",
+    ],
+    [2, [["state", "ana@o2.ai unacknowledged", 2]], "Unacknowledged, paging restarted"],
+    [
+      3,
+      [["sys", "A new alert joined after nobody answered; paging again.", 3]],
+      "New alert joined, paging again",
+    ],
+    [2, [["sys", "A new alert joined this page.", 2]], "Paging run 2"],
+    [3, [["state", "ana@o2.ai unacknowledged", 2]], "Paging run 3"],
+    [2, [["handoff", "ana@o2.ai handed off to dan@o2.ai", undefined]], "Paging run 2"],
+  ])("run %i started because %o", (run, lines, want) => {
+    const events = lines.map(([kind, body, ladder_run]) => ({ kind, body, ladder_run })) as any;
+    const nameOf = (who: string) => (who === "dan@o2.ai" ? "Dan" : who);
+    expect(runStartLine(run, events, nameOf, t)).toBe(want);
   });
 });

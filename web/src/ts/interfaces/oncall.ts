@@ -703,6 +703,8 @@ export interface PushedDevice {
   device_name: string;
   /** The relay's word; `accepted` means it was sent. */
   status: string;
+  /** On a phone's report, the `at` of the delivery it is about. */
+  sent_at?: number;
 }
 
 /** `GET /oncall/my/devices` and `/oncall/members/{email}/devices`: one phone, no secrets. */
@@ -727,6 +729,8 @@ export interface DeviceView {
   created_at: number;
   stale: boolean;
   not_loud: boolean;
+  /** The app's own health report as JSON text; absent until the app sent one. */
+  health?: string | null;
   /** Micros; `null` once the app is signed out. */
   signs_out_at: number | null;
 }
@@ -1127,6 +1131,8 @@ export interface OnCallResponseEvent {
    * spent, this one is not. Absent means the rung reached somebody.
    */
   delivered?: boolean | null;
+  /** `device_receipt` rows: the phone, and `delivered` or `rang` as its status. */
+  devices?: PushedDevice[];
 }
 
 /** A team's claim over part of the identity space. */

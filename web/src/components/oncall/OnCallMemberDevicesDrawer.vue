@@ -33,22 +33,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <OText v-else-if="!devices.length" variant="meta" data-test="oncall-member-devices-empty">
       {{ t("oncall.memberPhonesEmpty") }}
     </OText>
-    <OnCallDeviceList v-else :devices="devices" @remove="remove" />
+    <OnCallDeviceList v-else :devices="devices" readonly />
   </ODrawer>
 </template>
 
 <script setup lang="ts">
 import { computed } from "vue";
 import { useStore } from "vuex";
-import { useMutation, useQuery } from "@tanstack/vue-query";
+import { useQuery } from "@tanstack/vue-query";
 
 import OnCallDeviceList from "@/components/oncall/OnCallDeviceList.vue";
 import OText from "@/lib/core/Typography/OText.vue";
-import { toast } from "@/lib/feedback/Toast/useToast";
 import OInnerLoading from "@/lib/feedback/InnerLoading/OInnerLoading.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
-import { deleteMemberDeviceMutation, memberDevicesQuery } from "@/services/oncall.queries";
-import type { DeviceView } from "@/ts/interfaces/oncall";
+import { memberDevicesQuery } from "@/services/oncall.queries";
 import { raw, useI18nTyped } from "@/types/i18n";
 
 const props = defineProps<{
@@ -70,16 +68,4 @@ const devicesRead = useQuery(() =>
   }),
 );
 const devices = computed(() => devicesRead.data.value ?? []);
-
-const removeWrite = useMutation(() => deleteMemberDeviceMutation(orgId.value, props.userEmail));
-
-async function remove(device: DeviceView) {
-  const name = raw(device.device_name);
-  try {
-    await removeWrite.mutateAsync(device.install_id);
-    toast({ variant: "success", message: t("oncall.deviceRemoved", { device: name }) });
-  } catch {
-    toast({ variant: "error", message: t("oncall.deviceRemoveFailed", { device: name }) });
-  }
-}
 </script>

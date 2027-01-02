@@ -1823,7 +1823,7 @@ async fn carry_out(
     let (oncall, stepped) = if lost_named && !won_named {
         (None, false)
     } else {
-        step_pages(p.org_id(), g, plan, actor).await
+        step_pages(p.org_id(), g, plan, actor, source).await
     };
     let page_only = matches!(plan.answer, Answer::NothingFiring | Answer::NotHeld);
     Ok(Outcome {
@@ -2009,6 +2009,7 @@ async fn step_pages(
     g: &Gathered,
     plan: &AckPlan,
     actor: &str,
+    source: AckSource,
 ) -> (Option<AckOncallOutcome>, bool) {
     if plan.pages.is_empty() {
         return (None, false);
@@ -2033,7 +2034,7 @@ async fn step_pages(
                 .map(|p| p.team.clone())
                 .unwrap_or_default(),
         };
-        match step_page(org_id, response_id, step, actor).await {
+        match step_page(org_id, response_id, step, actor, source).await {
             Ok(false) => {}
             Ok(true) => {
                 stepped = true;
@@ -2059,8 +2060,19 @@ async fn step_pages(
     _g: &Gathered,
     _plan: &AckPlan,
     _actor: &str,
+    _source: AckSource,
 ) -> (Option<AckOncallOutcome>, bool) {
     (None, false)
+}
+
+/// The source of a stopped page's ack: this press only speaks for its own `actor`. [pure][no-fail]
+#[cfg(any(feature = "enterprise", test))]
+fn stop_source(by: &str, actor: &str, source: AckSource) -> AckSource {
+    if same(by, actor) {
+        source
+    } else {
+        AckSource::Oncall
+    }
 }
 
 /// One page step through the enterprise ladder functions; true when it changed the page.
@@ -2070,6 +2082,7 @@ async fn step_page(
     response_id: &str,
     step: &PageStep,
     actor: &str,
+    source: AckSource,
 ) -> Result<bool, anyhow::Error> {
     use config::meta::oncall::ResponseState;
     use o2_enterprise::enterprise::oncall::escalation;
@@ -2083,7 +2096,8 @@ async fn step_page(
     match step {
         PageStep::Leave => Ok(false),
         PageStep::Stop { by } => {
-            let after = escalation::acknowledge_as(org_id, response_id, by).await?;
+            let source = stop_source(by, actor, source);
+            let after = escalation::acknowledge_from(org_id, response_id, by, source).await?;
             Ok(held_by(Some(after), by))
         }
         PageStep::MoveTo { from } => {
@@ -2245,6 +2259,22 @@ mod tests {
             team_name: "sre".into(),
             members: members.iter().map(|m| m.to_string()).collect(),
             on_call: vec![],
+        }
+    }
+
+    /// O7: stopping a page for someone who acknowledged elsewhere never says it was the app.
+    #[test]
+    fn test_stop_source_speaks_only_for_the_actor() {
+        for (by, want) in [
+            ("ana@o2.ai", AckSource::Mobile),
+            ("Ana@o2.ai", AckSource::Mobile),
+            ("bo@o2.ai", AckSource::Oncall),
+        ] {
+            assert_eq!(
+                stop_source(by, "ana@o2.ai", AckSource::Mobile),
+                want,
+                "{by}"
+            );
         }
     }
 

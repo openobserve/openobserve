@@ -62,7 +62,7 @@ pub struct ApproveRequest {
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = PairingCreated),
         (status = 403, description = "Not a member of the org", content_type = "application/json", body = Object),
-        (status = 409, description = "`too_many_codes`: three codes are already open", content_type = "application/json", body = PairingError),
+        (status = 409, description = "`too_many_codes`: a phone has claimed each of the three open codes", content_type = "application/json", body = PairingError),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "OnCall", "operation": "create"})),
@@ -180,7 +180,7 @@ pub async fn approve_pairing(
     }
 }
 
-/// Stores a new code for `owner`; `None` when three are already open. [strong]
+/// Stores a new code for `owner`; `None` when phones have claimed all three open ones. [strong]
 #[cfg(any(feature = "enterprise", test))]
 async fn create_code(
     org_id: &str,

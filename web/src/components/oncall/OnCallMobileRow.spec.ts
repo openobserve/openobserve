@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { flushPromises, mount } from "@vue/test-utils";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import OnCallMobileRow from "@/components/oncall/OnCallMobileRow.vue";
 import { queryClient } from "@/composables/query/queryClient";
@@ -109,10 +109,21 @@ describe("OnCallMobileRow", () => {
     expect(pixel).not.toContain("Signs out");
     const ipad = rows[1].text();
     expect(ipad).toContain("Tablet");
-    expect(ipad).toContain("Reachable, not loud");
     expect(ipad).toContain("Never rings out loud");
-    expect(ipad).toContain("Signed out of the app: still rings; sign in again to act");
+    expect(ipad).toContain("Signed out of the app");
+    expect(ipad).not.toContain("still rings");
+    expect(rows[1].find('[data-test="oncall-device-status-i_2"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="oncall-mobile-add"]').exists()).toBe(true);
+  });
+
+  /// W3: a phone that is off offers no test, and says the way back.
+  it("offers a phone that is off no test and says how to bring it back", async () => {
+    const wrapper = await render([device({ disabled_reason: "app_removed" })]);
+    const row = wrapper.find('[data-test="oncall-device"]');
+    expect(row.text()).toContain("Not reachable: the app was removed");
+    expect(row.text()).toContain("Remove this phone and add it again.");
+    expect(row.find('[data-test="oncall-device-test-i_1"]').exists()).toBe(false);
+    expect(row.find('[data-test="oncall-device-remove-i_1"]').exists()).toBe(true);
   });
 
   it("keeps the hint and Add a phone when there is no phone", async () => {
@@ -170,6 +181,87 @@ describe("OnCallMobileRow", () => {
     expect(toast).toHaveBeenCalledWith({ variant: "error", message });
   });
 
+  /// W4: the page's refresh button reaches the phone list through this.
+  it("reads the phones again on refresh", async () => {
+    const wrapper = await render([device()]);
+    await (wrapper.vm as unknown as { refresh: () => Promise<void> }).refresh();
+    expect(service.listMyDevices).toHaveBeenCalledTimes(2);
+  });
+
+  describe("after Send test (W4)", () => {
+    const SECOND = 1000;
+    let wrapper: Awaited<ReturnType<typeof render>>;
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+      service.testMyDevice.mockResolvedValue(
+        axiosReply({ test_id: "t", relay_status: "accepted" }),
+      );
+    });
+    afterEach(() => {
+      wrapper.unmount();
+      vi.useRealTimers();
+    });
+
+    async function send(installId = "i_1") {
+      await wrapper.find(`[data-test="oncall-device-test-${installId}"]`).trigger("click");
+      await flushPromises();
+      service.listMyDevices.mockClear();
+    }
+    async function pass(seconds: number) {
+      for (let s = 0; s < seconds; s += 5) {
+        await vi.advanceTimersByTimeAsync(5 * SECOND);
+        await flushPromises();
+      }
+    }
+
+    it("reads the phones every 5 s until that phone is verified", async () => {
+      wrapper = await render([device({ verified_at: null })]);
+      await send();
+      await pass(10);
+      expect(service.listMyDevices).toHaveBeenCalledTimes(2);
+
+      service.listMyDevices.mockResolvedValue(axiosReply({ devices: [device()] }));
+      await pass(5);
+      expect(wrapper.text()).toContain("Verified");
+      await pass(60);
+      expect(service.listMyDevices).toHaveBeenCalledTimes(3);
+    });
+
+    it("stops after 2 minutes", async () => {
+      wrapper = await render([device({ verified_at: null })]);
+      await send();
+      await pass(300);
+      expect(service.listMyDevices).toHaveBeenCalledTimes(24);
+    });
+
+    it("stops when the page is left", async () => {
+      wrapper = await render([device({ verified_at: null })]);
+      await send();
+      wrapper.unmount();
+      await pass(30);
+      expect(service.listMyDevices).not.toHaveBeenCalled();
+    });
+
+    it("keeps waiting for the first phone when a verified one is tested", async () => {
+      wrapper = await render([device({ verified_at: null }), device({ install_id: "i_2" })]);
+      await send();
+      await send("i_2");
+      await pass(10);
+      expect(service.listMyDevices).toHaveBeenCalledTimes(2);
+    });
+
+    it("waits for nothing when the test was not sent", async () => {
+      service.testMyDevice.mockResolvedValue(
+        axiosReply({ test_id: "t", relay_status: "unavailable" }),
+      );
+      wrapper = await render([device({ verified_at: null })]);
+      await send();
+      await pass(30);
+      expect(service.listMyDevices).not.toHaveBeenCalled();
+    });
+  });
+
   /// A6-R8: Remove asks in the row first, then removes and re-reads the list.
   it("removes a phone after an inline confirm", async () => {
     service.deleteMyDevice.mockResolvedValue(axiosReply({ deleted: true }));
@@ -178,7 +270,7 @@ describe("OnCallMobileRow", () => {
     await wrapper.find('[data-test="oncall-device-remove-i_1"]').trigger("click");
     expect(service.deleteMyDevice).not.toHaveBeenCalled();
     expect(wrapper.find('[data-test="oncall-device-remove-ask-i_1"]').text()).toContain(
-      "Remove Pixel 8? It stops getting pages.",
+      "Remove Pixel 8? It is signed out and stops getting pages from all your organisations.",
     );
     service.listMyDevices.mockResolvedValue(axiosReply({ devices: [] }));
     await wrapper.find('[data-test="oncall-device-remove-yes-i_1"]').trigger("click");
