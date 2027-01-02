@@ -31,7 +31,7 @@ dependencies = [
     # Phase 5: schemathesis runs OpenAPI-spec-driven fuzz tests in its own
     # CI job (api_fuzz_tests). Looks for 5xx panics across the 150 endpoints
     # OO exposes at /api-doc/openapi.json.
-    "schemathesis>=3.27",
+    "schemathesis>=4.30.0",
 ]
 
 [build-system]
