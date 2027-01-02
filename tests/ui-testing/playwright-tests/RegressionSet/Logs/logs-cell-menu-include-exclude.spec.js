@@ -68,7 +68,7 @@ test.describe("Logs result cell right-click include and exclude", () => {
       await pm.logsActionsPage.cellMenuAction("level", "warn", "exclude");
       await expect
         .poll(() => pm.logsPage.getQueryEditorTextCollapsed())
-        .toMatch(/^code = 500 and level != 'warn'$/i);
+        .toMatch(/^code = 500 and \(level != 'warn' or level is null\)$/i);
       await pm.logsPage.runQueryAndWaitForResults();
       expect(await pm.logsPage.getResultHitsCount()).toBe(
         ROWS.filter((r) => r.code === 500 && r.level !== "warn").length,
