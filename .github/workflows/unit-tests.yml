@@ -35,6 +35,7 @@ jobs:
     name: check_changes
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
     outputs:
       has_backend_changes: ${{ steps.check.outputs.has_backend_changes }}
@@ -51,6 +52,15 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+
+      - name: Measure queue overlap without skipping main checks
+        if: github.event_name == 'push'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/unit-tests.yml/runs?event=merge_group&head_sha=$GITHUB_SHA&status=success&per_page=1" --jq '.workflow_runs[0].id // "none"')
+          echo "Prior green queue run for $GITHUB_SHA (observation only): $run" >> "$GITHUB_STEP_SUMMARY"
 
       # One shared classification for every suite (see .github/actions/classify-changes); a change to
       # this workflow file re-tests itself on top of it.
@@ -504,7 +514,7 @@ jobs:
     needs: [check_changes]
     # Required check: a label-only run must mirror the last real result, since a skipped run would pass over a failure.
     if: ${{ !cancelled() && (((contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && !contains(fromJSON('["ready-for-ci","ci-full-ui-tests"]'), github.event.label.name)) && contains(github.event.pull_request.labels.*.name, 'ready-for-ci') && github.event.pull_request.draft == false) || (needs.check_changes.result == 'success' && needs.check_changes.outputs.has_ui_changes == 'true')) }}
-    runs-on: ${{ (contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && !contains(fromJSON('["ready-for-ci","ci-full-ui-tests"]'), github.event.label.name)) && 'ubuntu-latest' || 'eks-openobserve-standard-8' }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       checks: read
