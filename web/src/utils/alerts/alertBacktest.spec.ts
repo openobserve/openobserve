@@ -221,6 +221,42 @@ describe("backtestWindows", () => {
     expect(ran).toEqual(serverDays);
   });
 
+  it.each([
+    ["2026", "this year", true],
+    ["*", "every year", true],
+    ["2025-2027", "a range around this year", true],
+    ["2025,2026", "a list with this year", true],
+    ["2020/2", "every second year from 2020", true],
+    ["2020-2030/3", "every third year of a range", true],
+    ["2027", "next year", false],
+    ["2025", "last year", false],
+    ["2027-2030", "a range that starts next year", false],
+    ["2025,2027", "a list without this year", false],
+    ["2021/2", "every second year from 2021", false],
+    ["*/3", "every third year from 1970", false],
+  ])("reads the year field %s as the server does: %s", (field, _years, runs) => {
+    const ran = cronCheckTimes(`0 0 9 * * * ${field}`, "UTC", START, START + 86_400_000);
+    expect(ran).toEqual(runs ? [START + 9 * 3_600_000] : []);
+  });
+
+  it("reads the year in the schedule's timezone", () => {
+    // 09:00 on 1 Jan 2027 in Kiritimati (UTC+14) is 19:00 UTC on 31 Dec 2026.
+    const newYearsEve = Date.UTC(2026, 11, 31);
+    const ran = (year: number) =>
+      cronCheckTimes(
+        `0 0 9 * * * ${year}`,
+        "Pacific/Kiritimati",
+        newYearsEve,
+        newYearsEve + 86_400_000,
+      );
+    expect(ran(2027)).toEqual([Date.UTC(2026, 11, 31, 19)]);
+    expect(ran(2026)).toEqual([]);
+  });
+
+  it("still declines a sub-minute schedule whose year leaves the day out", () => {
+    expect(cronCheckTimes("* * * * * * 2028", "UTC", START, START + 86_400_000)).toBeNull();
+  });
+
   it("counts the windows that reach the limit and marks their hours", () => {
     const rows = [
       { zo_sql_key: "2026-11-05T00:10:00", zo_sql_val: 7 },

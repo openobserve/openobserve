@@ -152,6 +152,15 @@ describe("AlertBacktest", () => {
     expect(calls).toHaveLength(2);
   });
 
+  it("scans nothing and draws no row for a cron whose year leaves the day out", async () => {
+    const wrapper = mountBacktest(SQL("default"), ref(null), {
+      triggerCondition: { frequency_type: "cron", cron: "0 0 9 * * * 2027", timezone: "UTC" },
+    });
+    await vi.advanceTimersByTimeAsync(700);
+    expect(calls).toHaveLength(0);
+    expect(wrapper.find('[data-test="add-alert-backtest"]').exists()).toBe(false);
+  });
+
   it("never draws unread hours as quiet ones: they pulse while loading and are dashed after a failure", async () => {
     const wrapper = mountBacktest();
     const hours = () => wrapper.findAll('[data-test="add-alert-backtest-hour"]');
