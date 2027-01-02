@@ -19,7 +19,7 @@ mod response;
 use std::{sync::Arc, time::Instant};
 
 use arrow::array::RecordBatch;
-use config::{cluster::LOCAL_NODE, get_config, ider, meta::search};
+use config::{get_config, ider, meta::search};
 use infra::errors::Error;
 #[cfg(feature = "enterprise")]
 use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
@@ -36,7 +36,8 @@ use crate::{
         physical_plan::streaming_aggs_exec::state::StreamingAggsSlice, request::PartitionRequest,
     },
     input::{CacheMode, SearchInput},
-    inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
+    inspect,
+    inspector::{InspectContext, SearchRole},
     partition::aggregate::check_streaming_redaction,
     sql::Sql,
 };
@@ -161,18 +162,10 @@ pub(crate) async fn search(
         .await;
     drop(registration);
 
-    log::info!(
-        "{}",
-        search_inspector_fields(
-            format!("[trace_id {trace_id}] in leader task finish"),
-            SearchInspectorFieldsBuilder::new()
-                .trace_id(trace_id.to_string())
-                .node_name(LOCAL_NODE.name.clone())
-                .component("service:search leader finish".to_string())
-                .search_role(search_role())
-                .duration(start.elapsed().as_millis() as usize)
-                .build()
-        )
+    let inspect_ctx = InspectContext::new(trace_id, &input.org_id, leader_role());
+    inspect!(
+        inspect_ctx.step("service:search leader finish", start),
+        "[trace_id {trace_id}] in leader task finish"
     );
 
     response::build(trace_id, result?, &sql, page, start)
@@ -228,13 +221,13 @@ pub fn leader_trace_id(trace_id: &str) -> String {
     ider::generate_trace_id()
 }
 
-/// The role a leader's search logs name: "super" when super cluster is on, else "leader".
-pub(crate) fn search_role() -> String {
+/// The part this node plays in the searches it leads.
+pub(crate) fn leader_role() -> SearchRole {
     #[cfg(feature = "enterprise")]
     if get_o2_config().super_cluster.enabled {
-        return "super".to_string();
+        return SearchRole::Super;
     }
-    "leader".to_string()
+    SearchRole::Leader
 }
 
 /// The request a leader sends its nodes for one partition `req` of `sql`.

@@ -30,7 +30,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </template>
     <template #actions>
       <div
-        v-if="profileData && !hasNoData"
+        v-if="profileData && !hasNoStats"
         class="rounded-default bg-surface-panel border-border-default flex items-center gap-1.5 border px-2 py-1"
       >
         <svg
@@ -91,8 +91,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <div class="flex flex-col gap-1 max-md:max-w-full max-md:min-w-0 max-md:items-center">
                 <div
                   class="text-text-body text-2xl font-bold max-md:max-w-full max-md:truncate max-md:text-sm"
+                  data-test="inspector-stat-results"
                 >
-                  {{ hasNoData ? raw("NA") : (profileData?.data_records || 0).toLocaleString() }}
+                  {{ hasNoStats ? raw("NA") : (profileData?.data_records || 0).toLocaleString() }}
                 </div>
                 <div class="text-3xs text-text-secondary max-md:hidden">
                   {{ t("logs.searchJobInspector.returnedFromQuery") }}
@@ -127,8 +128,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <div class="flex flex-col gap-1 max-md:max-w-full max-md:min-w-0 max-md:items-center">
                 <div
                   class="text-text-body text-2xl font-bold max-md:max-w-full max-md:truncate max-md:text-sm"
+                  data-test="inspector-stat-scanned"
                 >
-                  {{ hasNoData ? raw("NA") : (profileData?.scan_records || 0).toLocaleString() }}
+                  {{ hasNoStats ? raw("NA") : (profileData?.scan_records || 0).toLocaleString() }}
                 </div>
                 <div class="text-3xs text-text-secondary max-md:hidden">
                   {{ t("logs.searchJobInspector.scannedEventsForQuery") }}
@@ -169,9 +171,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <div class="flex flex-col gap-1 max-md:max-w-full max-md:min-w-0 max-md:items-center">
                 <div
                   class="text-text-body text-2xl font-bold max-md:max-w-full max-md:truncate max-md:text-sm"
+                  data-test="inspector-stat-time-taken"
                 >
                   {{
-                    hasNoData
+                    hasNoStats
                       ? raw("NA")
                       : formatDuration(profileData?.time_taken || profileData?.total_duration)
                   }}
@@ -179,14 +182,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <div
                   class="text-3xs max-md:hidden"
                   :class="
-                    hasNoData
+                    hasNoStats
                       ? 'text-text-secondary'
                       : getResponseTimeLabel(profileData?.time_taken || profileData?.total_duration)
                           .colorClass
                   "
                 >
                   {{
-                    hasNoData
+                    hasNoStats
                       ? t("logs.searchJobInspector.noData")
                       : getResponseTimeLabel(profileData?.time_taken || profileData?.total_duration)
                           .text
@@ -253,11 +256,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <div
               role="button"
               tabindex="0"
-              :aria-disabled="hasNoData"
+              :aria-disabled="hasNoStats"
               data-test="inspector-view-query"
               class="rounded-default bg-surface-base border-border-default focus-visible:ring-accent flex h-28 flex-col items-center justify-center border p-3 transition-all focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset max-md:h-full max-md:p-1.5 md:max-lg:h-full md:max-lg:min-h-28 md:max-lg:gap-1 md:@max-4xl/page:h-full md:@max-4xl/page:min-h-28"
               :class="
-                hasNoData
+                hasNoStats
                   ? 'cursor-not-allowed opacity-50'
                   : 'hover:border-primary cursor-pointer hover:shadow-lg'
               "
@@ -507,7 +510,7 @@ export default defineComponent({
     const profileData = ref<ProfileData | null>(null);
     const showSqlDialog = ref(false);
     const openQuery = () => {
-      if (!hasNoData.value) showSqlDialog.value = true;
+      if (!hasNoStats.value) showSqlDialog.value = true;
     };
     const showTraceIdDialog = ref(false);
     const copiedTraceId = ref(false);
@@ -746,6 +749,9 @@ export default defineComponent({
       );
     });
 
+    // A failed search logs its steps but no summary, which the SQL and the statistics come from.
+    const hasNoStats = computed(() => hasNoData.value || !profileData.value?.sql);
+
     watch(
       () => store.state.selectedOrganization?.identifier,
       (newOrg, oldOrg) => {
@@ -817,6 +823,7 @@ export default defineComponent({
       copySql,
       store,
       hasNoData,
+      hasNoStats,
       isDark,
       t,
     };
