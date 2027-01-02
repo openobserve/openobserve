@@ -455,10 +455,14 @@ const alerts = {
     alert_id: string,
     group_key?: string,
     limit = 100,
+    start_time?: number,
+    end_time?: number,
   ) => {
     const params = new URLSearchParams();
     if (group_key) params.append("group_key", group_key);
     params.append("limit", String(limit));
+    if (start_time !== undefined) params.append("start_time", String(start_time));
+    if (end_time !== undefined) params.append("end_time", String(end_time));
     return http().get(
       `/api/v2/${org_identifier}/alerts/${alert_id}/groups/transitions?${params.toString()}`,
     );

@@ -223,28 +223,46 @@
       />
     </OContent>
 
-    <div v-else class="flex h-full min-h-0 flex-col max-md:overflow-y-auto">
+    <!-- The one scroller: the chart scrolls away, the tabs and history range stick, the tables grow. -->
+    <div
+      v-else
+      data-page-scroller
+      class="flex h-full min-h-0 flex-col overflow-y-auto"
+      :style="{ '--page-sticky-top': `${stickyBarHeight}px` }"
+    >
       <template v-if="isCompositeAlert">
-        <OContent class="min-h-0 flex-1 overflow-y-auto py-4">
+        <OContent class="shrink-0 py-4">
           <CompositeAlertDetail v-if="alert" :alert="alert" />
         </OContent>
 
-        <OTabs
-          v-model="activeTab"
-          dense
-          bordered
-          class="shrink-0"
-          data-test="alerts-alertdetail-tabs"
-        >
-          <OTab name="history" :label="t('alerts.history')" icon="history" />
-          <OTab name="configuration" :label="t('alerts.configuration')" icon="settings" />
-        </OTabs>
-        <OTabPanels v-model="activeTab" class="min-h-0 flex-1">
-          <OTabPanel name="history" stretch>
-            <AlertEvaluationHistory :alert-id="alertId" :is-composite="isCompositeAlert" />
+        <div ref="stickyBar" class="bg-surface-base sticky top-0 z-30 shrink-0">
+          <OTabs v-model="activeTab" dense bordered data-test="alerts-alertdetail-tabs">
+            <OTab name="history" :label="t('alerts.history')" icon="history" />
+            <OTab name="configuration" :label="t('alerts.configuration')" icon="settings" />
+          </OTabs>
+          <OContent v-if="activeTab === 'history'" class="flex flex-wrap items-center gap-2 py-2">
+            <AlertHistoryRange
+              :model-value="historyRange"
+              data-test="alerts-alertevaluationhistory-range"
+              :loading="historyLoading"
+              :last-updated-at="historyUpdatedAt"
+              :table="historyTable"
+              @update:model-value="onHistoryRangeChange"
+              @refresh="refreshHistory"
+            />
+          </OContent>
+        </div>
+        <OTabPanels v-model="activeTab" :class="[STICKY_PAGER, 'min-h-80 shrink-0 grow']">
+          <OTabPanel name="history">
+            <AlertEvaluationHistory
+              ref="evaluationHistory"
+              :alert-id="alertId"
+              :is-composite="isCompositeAlert"
+              :range="historyRange"
+            />
           </OTabPanel>
-          <OTabPanel name="configuration" stretch>
-            <OContent class="h-full overflow-y-auto py-4">
+          <OTabPanel name="configuration">
+            <OContent class="py-4">
               <AlertConfigSummary v-if="alert" :alert="alert" />
             </OContent>
           </OTabPanel>
@@ -305,44 +323,72 @@
            self-aligns to the px-page-edge grid) and carries its own bottom
            divider via `bordered`. -->
         <!-- Waits for the alert: an SLO or anomaly alert has no chart, and tabs painted under the placeholder would jump up. -->
-        <OTabs
-          v-if="alert"
-          v-model="activeTab"
-          dense
-          bordered
-          class="shrink-0"
-          data-test="alerts-alertdetail-tabs"
-        >
-          <!-- Custom trigger content: OTab's default slot exists for exactly
-             this (badges) — prop-driven label/icon cannot carry the firing
-             count the mock shows on the Groups tab. -->
-          <OTab v-if="isMultiAlert" name="groups" data-test="alerts-alertdetail-tab-groups">
-            <OIcon name="layers" size="sm" class="o-tab__icon shrink-0" />
-            <span class="o-tab__label truncate">{{ t("alerts.groups.tab") }}</span>
-            <OTag
-              v-if="firingBadge"
-              variant="error-soft"
-              size="sm"
-              :label="firingBadge"
-              data-test="alerts-alertdetail-tab-groups-count"
+        <div v-if="alert" ref="stickyBar" class="bg-surface-base sticky top-0 z-30 shrink-0">
+          <OTabs v-model="activeTab" dense bordered data-test="alerts-alertdetail-tabs">
+            <!-- Custom trigger content: OTab's default slot exists for exactly
+               this (badges) — prop-driven label/icon cannot carry the firing
+               count the mock shows on the Groups tab. -->
+            <OTab v-if="isMultiAlert" name="groups" data-test="alerts-alertdetail-tab-groups">
+              <OIcon name="layers" size="sm" class="o-tab__icon shrink-0" />
+              <span class="o-tab__label truncate">{{ t("alerts.groups.tab") }}</span>
+              <OTag
+                v-if="firingBadge"
+                variant="error-soft"
+                size="sm"
+                :label="firingBadge"
+                data-test="alerts-alertdetail-tab-groups-count"
+              />
+            </OTab>
+            <!-- An anomaly config has no query_condition, so the evaluation chart
+               above the tabs is excluded for this family. Its charts read the
+               _anomalies stream instead, and there are three of them — too tall
+               for the shared strip, so they get the tab region's full height. -->
+            <OTab
+              v-if="isAnomalyAlert"
+              name="charts"
+              :label="t('alerts.anomaly.chartsTab')"
+              icon="bar-chart"
+              :suffix-icon="anomalyLocked ? 'lock' : undefined"
+              :tooltip="anomalyLocked ? anomalyLockedReason : undefined"
+              data-test="alerts-alertdetail-tab-charts"
             />
-          </OTab>
-          <!-- An anomaly config has no query_condition, so the evaluation chart
-             above the tabs is excluded for this family. Its charts read the
-             _anomalies stream instead, and there are three of them — too tall
-             for the shared strip, so they get the tab region's full height. -->
-          <OTab
-            v-if="isAnomalyAlert"
-            name="charts"
-            :label="t('alerts.anomaly.chartsTab')"
-            icon="bar-chart"
-            :suffix-icon="anomalyLocked ? 'lock' : undefined"
-            :tooltip="anomalyLocked ? anomalyLockedReason : undefined"
-            data-test="alerts-alertdetail-tab-charts"
-          />
-          <OTab name="history" :label="t('alerts.history')" icon="history" />
-          <OTab name="configuration" :label="t('alerts.configuration')" icon="settings" />
-        </OTabs>
+            <OTab name="history" :label="t('alerts.history')" icon="history" />
+            <OTab name="configuration" :label="t('alerts.configuration')" icon="settings" />
+          </OTabs>
+          <OContent v-if="activeTab === 'history'" class="flex flex-wrap items-center gap-2 py-2">
+            <OToggleGroup
+              v-if="!isMultiAlert && !isAnomalyAlert"
+              :model-value="historyView"
+              data-test="alerts-alertdetail-history-view"
+              @update:model-value="onHistoryViewChange"
+            >
+              <OToggleGroupItem
+                value="evaluations"
+                size="sm"
+                data-test="alerts-alertdetail-history-view-evaluations"
+              >
+                {{ t("alerts.groups.evaluationsView") }}
+              </OToggleGroupItem>
+              <OToggleGroupItem
+                value="transitions"
+                size="sm"
+                data-test="alerts-alertdetail-history-view-transitions"
+              >
+                {{ t("alerts.groups.levelChangesView") }}
+              </OToggleGroupItem>
+            </OToggleGroup>
+            <AlertHistoryRange
+              v-if="showHistoryRange"
+              :model-value="historyRange"
+              data-test="alerts-alertevaluationhistory-range"
+              :loading="historyLoading"
+              :last-updated-at="historyUpdatedAt"
+              :table="historyTable"
+              @update:model-value="onHistoryRangeChange"
+              @refresh="refreshHistory"
+            />
+          </OContent>
+        </div>
 
         <!-- Without a Groups tab a line per group reads as a bug (M-9); it lands with the alert, so nothing painted moves. -->
         <OContent v-if="isGroupedButSimple" class="shrink-0 pt-3">
@@ -369,9 +415,9 @@
         <OTabPanels
           v-if="alert"
           v-model="activeTab"
-          class="min-h-0 flex-1 max-md:min-h-80 max-md:shrink-0"
+          :class="[STICKY_PAGER, 'min-h-80 shrink-0 grow']"
         >
-          <OTabPanel v-if="isMultiAlert" name="groups" stretch>
+          <OTabPanel v-if="isMultiAlert" name="groups">
             <AlertGroupsTable
               :groups="groupData?.list || []"
               :alert="alert ?? undefined"
@@ -398,8 +444,8 @@
              "Level changes" reads the rollup row's transitions
              (group_key ""), without the Group column/filter that would
              repeat the same non-answer on every line. -->
-          <OTabPanel v-if="isAnomalyAlert" name="charts" stretch>
-            <OContent class="h-full overflow-y-auto py-4">
+          <OTabPanel v-if="isAnomalyAlert" name="charts">
+            <OContent class="py-4">
               <LicenseDeniedState
                 v-if="anomalyLocked"
                 :features="['anomaly_detection']"
@@ -426,63 +472,49 @@
             </OContent>
           </OTabPanel>
 
-          <OTabPanel name="history" stretch>
+          <OTabPanel name="history">
             <AlertGroupHistory
               v-if="isMultiAlert"
+              ref="groupHistory"
               :transitions="transitions"
               :loading="loadingTransitions"
               :group-filter="historyGroupFilter"
+              :capped="transitionsCapped"
               @clear-filter="clearGroupFilter"
-              @refresh="fetchTransitions"
             />
             <!-- `v-else-if="alert"`, not a bare else: until the GET resolves the
                page cannot know which mode it is in, and mounting the
                evaluations view speculatively fires its fetch even for alerts
                that turn out to be multi. -->
             <!-- An anomaly config writes no transitions row for the toggle to show. -->
-            <AlertEvaluationHistory v-else-if="isAnomalyAlert" :alert-id="alertId" is-anomaly />
-            <div v-else-if="alert" class="flex h-full min-h-0 flex-col">
-              <OContent class="shrink-0 py-2">
-                <OToggleGroup
-                  :model-value="historyView"
-                  data-test="alerts-alertdetail-history-view"
-                  @update:model-value="onHistoryViewChange"
-                >
-                  <OToggleGroupItem
-                    value="evaluations"
-                    size="sm"
-                    data-test="alerts-alertdetail-history-view-evaluations"
-                  >
-                    {{ t("alerts.groups.evaluationsView") }}
-                  </OToggleGroupItem>
-                  <OToggleGroupItem
-                    value="transitions"
-                    size="sm"
-                    data-test="alerts-alertdetail-history-view-transitions"
-                  >
-                    {{ t("alerts.groups.levelChangesView") }}
-                  </OToggleGroupItem>
-                </OToggleGroup>
-              </OContent>
-              <div class="min-h-0 flex-1">
-                <AlertEvaluationHistory
-                  v-if="historyView === 'evaluations'"
-                  :alert-id="alertId"
-                  :is-siem="isSiemAlert"
-                />
-                <AlertGroupHistory
-                  v-else
-                  :transitions="transitions"
-                  :loading="loadingTransitions"
-                  :show-group-column="false"
-                  @refresh="fetchTransitions"
-                />
-              </div>
-            </div>
+            <AlertEvaluationHistory
+              v-else-if="isAnomalyAlert"
+              ref="evaluationHistory"
+              :alert-id="alertId"
+              is-anomaly
+              :range="historyRange"
+            />
+            <template v-else-if="alert">
+              <AlertEvaluationHistory
+                v-if="historyView === 'evaluations'"
+                ref="evaluationHistory"
+                :alert-id="alertId"
+                :is-siem="isSiemAlert"
+                :range="historyRange"
+              />
+              <AlertGroupHistory
+                v-else
+                ref="groupHistory"
+                :transitions="transitions"
+                :loading="loadingTransitions"
+                :show-group-column="false"
+                :capped="transitionsCapped"
+              />
+            </template>
           </OTabPanel>
 
-          <OTabPanel name="configuration" stretch>
-            <OContent class="h-full overflow-y-auto py-4">
+          <OTabPanel name="configuration">
+            <OContent class="py-4">
               <AlertConfigSummary v-if="alert" :alert="alert" :slo-name="sloName" />
               <AlertCalibrationHeadroomCard v-if="alert && !isAnomalyAlert" :alert-id="alertId" />
             </OContent>
@@ -513,6 +545,7 @@ import {
   resourceFailureStatus,
 } from "@/components/commandPalette/useRecentlyViewed";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { useElementSize } from "@vueuse/core";
 import { useQuery } from "@tanstack/vue-query";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import { useRoute, useRouter } from "vue-router";
@@ -524,6 +557,8 @@ import AlertEvaluationHistory from "@/components/alerts/AlertEvaluationHistory.v
 import AlertGroupChart from "@/components/alerts/AlertGroupChart.vue";
 import AlertGroupHistory from "@/components/alerts/AlertGroupHistory.vue";
 import AlertGroupsTable from "@/components/alerts/AlertGroupsTable.vue";
+import AlertHistoryRange from "@/components/alerts/AlertHistoryRange.vue";
+import { useSiemRuns } from "@/composables/alerts/useSiemRuns";
 import AlertHeaderActions from "@/components/alerts/AlertHeaderActions.vue";
 import AlertAutoResolveDrawer from "@/components/alerts/AlertAutoResolveDrawer.vue";
 import {
@@ -573,6 +608,12 @@ import { isFiringOutcome, shouldShowRunOutcome } from "@/utils/alerts/runOutcome
 import { isFiringNow as isOpenFiring } from "@/utils/alerts/firingAlerts";
 import { ackedCount, unackedFiringCount } from "@/utils/alerts/ackState";
 import sloService from "@/services/slos";
+import {
+  DEFAULT_HISTORY_RANGE,
+  TRANSITIONS_LIMIT,
+  historyRangeBounds,
+  type HistoryRange,
+} from "@/utils/alerts/historyRange";
 import {
   isSloAlert,
   isUnplaceableSloAlert,
@@ -632,11 +673,23 @@ const unavailableTitle = computed<I18nText | null>(() => {
       return null;
   }
 });
+// `clip` hides overflow without becoming a scroll box, which would stop the pager sticking to the page.
+const STICKY_PAGER =
+  "overflow-clip! [&_:has(>*>[data-test=o2-table-pagination-bottom])]:overflow-clip! [&_[data-test=o2-table-pagination-bottom]]:bg-surface-base [&_[data-test=o2-table-pagination-bottom]]:sticky [&_[data-test=o2-table-pagination-bottom]]:bottom-0 [&_[data-test=o2-table-pagination-bottom]]:z-10";
+// The table column names stick right below this bar, which wraps to two rows on a phone.
+const stickyBar = ref<HTMLElement | null>(null);
+const { height: stickyBarHeight } = useElementSize(stickyBar, undefined, { box: "border-box" });
 const activeTab = ref<string | number>("history");
 // Simple alerts only: which reading of "history" the tab shows. Evaluations
 // is the default — the transitions log is write-on-change, so it answers
 // "when did it change?" but not "has it been running, and what did it see?".
 const historyView = ref<"evaluations" | "transitions">("evaluations");
+const historyRange = ref<HistoryRange>(DEFAULT_HISTORY_RANGE);
+let historyRangePicked = false;
+const transitionsCapped = ref(false);
+const transitionsUpdatedAt = ref<number | null>(null);
+const evaluationHistory = ref<InstanceType<typeof AlertEvaluationHistory> | null>(null);
+const groupHistory = ref<InstanceType<typeof AlertGroupHistory> | null>(null);
 const referenceDrawerOpen = ref(false);
 const compositeReferences = ref<CompositeAlertReference[]>([]);
 const hiddenReferenceCount = ref(0);
@@ -644,6 +697,22 @@ const hiddenReferenceCount = ref(0);
 const onHistoryViewChange = (value: unknown) => {
   if (value !== "evaluations" && value !== "transitions") return;
   historyView.value = value;
+};
+
+// Evaluations fetch in their own table; level changes are read by this page.
+const historyTable = computed(() => evaluationHistory.value ?? groupHistory.value);
+const historyLoading = computed(() => evaluationHistory.value?.loading ?? loadingTransitions.value);
+const historyUpdatedAt = computed(() =>
+  evaluationHistory.value ? evaluationHistory.value.lastUpdatedAt : transitionsUpdatedAt.value,
+);
+const refreshHistory = () =>
+  evaluationHistory.value ? evaluationHistory.value.refresh() : fetchTransitions();
+
+const onHistoryRangeChange = (range: HistoryRange) => {
+  historyRange.value = range;
+  historyRangePicked = true;
+  // Composite and anomaly alerts write no transitions to re-read.
+  if (!isCompositeAlert.value && !isAnomalyAlert.value) fetchTransitions();
 };
 
 // The single-alert GET returns `query_condition`; the list endpoint calls the
@@ -665,6 +734,11 @@ const isCompositeAlert = computed(() => alert.value?.alert_type === "composite")
 // The GET falls back to the flat anomaly config row and stamps this on it.
 const isAnomalyAlert = computed(() => alert.value?.alert_type === "anomaly_detection");
 const isSiemAlert = computed(() => detectionMetaOf(alert.value).isSiem);
+const { mode: siemMode } = useSiemRuns(() => isSiemAlert.value);
+// The SIEM note replaces the evaluations table, leaving a range nothing to filter.
+const showHistoryRange = computed(
+  () => siemMode.value !== "inSecurity" || historyView.value !== "evaluations",
+);
 // Only a web address is a safe link; anything stored before validation existed stays in Configuration.
 const runbookUrl = computed(() => {
   const url = String(alert.value?.runbook_url ?? "").trim();
@@ -1123,17 +1197,26 @@ const fetchGroups = async () => {
   }
 };
 
+// A fast range change can be answered out of order, which the org and alert check cannot see.
+let latestTransitionsRequest = 0;
+
 const fetchTransitions = async () => {
   if (!orgId.value || !alertId.value) return;
   const request = captureDetailRequest();
+  const sequence = ++latestTransitionsRequest;
+  const isLatest = () => sequence === latestTransitionsRequest && isCurrentDetailRequest(request);
   loadingTransitions.value = true;
   try {
+    const { startTime, endTime } = historyRangeBounds(historyRange.value);
     const res = await alertsService.list_group_transitions(
       request.org,
       request.id,
       historyGroupFilter.value?.group_key,
+      TRANSITIONS_LIMIT,
+      startTime,
+      endTime,
     );
-    if (!isCurrentDetailRequest(request)) return;
+    if (!isLatest()) return;
     const list: AlertGroupTransition[] = res.data?.list || [];
     // A simple alert's history is the rollup row, whose group_key is "".
     // The backend cannot be asked for it directly — an empty group_key query
@@ -1141,16 +1224,22 @@ const fetchTransitions = async () => {
     // hides stale per-group rows left behind if the alert was once a
     // multi-alert; without a Group column they would be unreadable.
     transitions.value = isMultiAlert.value ? list : list.filter((tr) => tr.group_key === "");
+    // Counted before the rollup filter: the server's limit applies to the raw rows.
+    transitionsCapped.value = list.length >= TRANSITIONS_LIMIT;
+    transitionsUpdatedAt.value = Date.now();
   } catch {
-    if (!isCurrentDetailRequest(request)) return;
+    if (!isLatest()) return;
     transitions.value = [];
+    transitionsCapped.value = false;
   } finally {
-    if (isCurrentDetailRequest(request)) loadingTransitions.value = false;
+    if (isLatest()) loadingTransitions.value = false;
   }
 };
 
 const openGroupHistory = (group: AlertGroup) => {
   historyGroupFilter.value = group;
+  // One group rarely changes level within an hour; a range the user picked stays.
+  if (!historyRangePicked) historyRange.value = { relative: "24h", start: 0, end: 0 };
   activeTab.value = "history";
   fetchTransitions();
 };
@@ -1265,6 +1354,10 @@ watch(
     groupData.value = null;
     transitions.value = [];
     historyGroupFilter.value = null;
+    historyRange.value = DEFAULT_HISTORY_RANGE;
+    historyRangePicked = false;
+    transitionsCapped.value = false;
+    transitionsUpdatedAt.value = null;
     referenceDrawerOpen.value = false;
     compositeReferences.value = [];
     hiddenReferenceCount.value = 0;

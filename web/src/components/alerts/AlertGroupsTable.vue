@@ -27,6 +27,9 @@
 -->
 <template>
   <OTable
+    ref="tableRef"
+    :class="stickyHeaderClass"
+    :fill-height="false"
     :data="rows"
     :columns="columns"
     row-key="group_key"
@@ -281,6 +284,7 @@ import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 
 import type { ActiveDowntime } from "@/services/downtimes";
+import usePageStickyTableHeader from "@/composables/usePageStickyTableHeader";
 import { useAlertActions, type AlertMuteRef } from "@/composables/alerts/useAlertActions";
 import type { MuteActionResult } from "@/utils/downtimes/muteResult";
 import { useViewerTimezone } from "@/composables/downtimes/useViewerTimezone";
@@ -344,6 +348,8 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
+const tableRef = ref(null);
+const stickyHeaderClass = usePageStickyTableHeader(tableRef);
 const store = useStore();
 const search = ref("");
 const actions = useAlertActions();

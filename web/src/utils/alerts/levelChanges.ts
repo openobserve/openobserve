@@ -17,7 +17,7 @@ import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 
 // `alert_transitions_retention_days` from `/config`; 0 or less means the reaper is off and nothing is dropped.
 export const levelChangesEmptyText = (t: TranslateFn, locale: string, days: unknown): I18nText => {
-  const base = t("alerts.groups.noHistoryDescription");
+  const base = t("alerts.groups.noHistoryInRangeDescription");
   if (typeof days !== "number" || !Number.isFinite(days) || days <= 0) return base;
   const count = raw(new Intl.NumberFormat(locale).format(days));
   return raw(`${base} ${t("alerts.groups.noHistoryRetention", { count }, days)}`);

@@ -18,7 +18,7 @@ import "@/locales";
 import { gt } from "@/types/i18n";
 import { levelChangesEmptyText } from "./levelChanges";
 
-const BASE = "Level changes appear here as groups start firing, escalate or recover.";
+const BASE = "No level changes happened in this time range. Pick a longer one.";
 
 describe("levelChangesEmptyText", () => {
   it("the empty level changes say how long changes are kept", () => {

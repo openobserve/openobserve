@@ -138,6 +138,10 @@ export function shouldShowRunOutcome(
   return Boolean(enabled) && Boolean(lastOutcome);
 }
 
+/** Two decimals, or three significant digits below 1, so a small ratio does not read as 0. */
+const shortNumber = (n: number): number =>
+  Number(Math.abs(n) >= 1 ? n.toFixed(2) : n.toPrecision(3));
+
 /**
  * T-10 condition summary for a history row: `"112 >= 100"`.
  *
@@ -156,12 +160,22 @@ export function conditionSummary(row: {
     const n = Number(v);
     return Number.isFinite(n) ? String(n) : String(v);
   };
-  if (row.rule_value !== undefined && row.rule_value !== null) return row.rule_value;
+  if (row.rule_value !== undefined && row.rule_value !== null) {
+    const sample = parseFloat(row.rule_value);
+    // NaN and the infinities are kept as PromQL writes them.
+    return Number.isFinite(sample) ? String(shortNumber(sample)) : row.rule_value;
+  }
   if (row.actual_value === undefined || row.actual_value === null) return "—";
   // §7.5: a legacy capped count fetch records min(true_count, fetch_size) —
   // the backend flags it and the value renders as a lower bound, not exact.
   const prefix = row.value_is_lower_bound === true ? "≥" : "";
-  const parts = [prefix + fmt(row.actual_value)];
+  const actual = Number(row.actual_value);
+  const short = shortNumber(actual);
+  const limit = Number(row.threshold_value);
+  // 85.001 must not read as "85 > 85", nor 85.004 as "85 > 85.001".
+  const misleads = Math.sign(short - limit) !== Math.sign(actual - limit) && !Number.isNaN(limit);
+  const shown = Number.isFinite(actual) && !misleads ? short : row.actual_value;
+  const parts = [prefix + fmt(shown)];
   if (row.threshold_value !== undefined && row.threshold_value !== null && row.threshold_operator) {
     parts.push(String(row.threshold_operator), fmt(row.threshold_value));
   }
