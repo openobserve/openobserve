@@ -144,6 +144,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <p v-else class="text-text-muted text-sm">
           {{ t("synthetics.privateLocations.setup.noToken") }}
         </p>
+        <i18n-t
+          v-if="shownCommand?.includes(TOKEN_PLACEHOLDER)"
+          keypath="synthetics.privateLocations.setup.tokenHint"
+          tag="p"
+          scope="global"
+          class="text-text-secondary text-sm"
+          data-test="synthetics-agent-setup-token-hint"
+        >
+          <template #placeholder
+            ><code class="font-mono">{{ TOKEN_PLACEHOLDER }}</code></template
+          >
+          <template #page>
+            <router-link
+              :to="{
+                name: 'syntheticsTokens',
+                query: { org_identifier: store.state.selectedOrganization?.identifier },
+              }"
+              class="text-text-link hover:underline"
+              data-test="synthetics-agent-setup-tokens-link"
+              >{{ t("iam.syntheticsTokens") }}</router-link
+            >
+          </template>
+        </i18n-t>
       </div>
 
       <!-- Step 2: wait for the agent to register -->
@@ -177,6 +200,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -185,6 +209,7 @@ import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import { shellQuote } from "@/components/ingestion/setupCard/subs";
 
 const props = defineProps<{
   open: boolean;
@@ -208,6 +233,10 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: "update:open", open: boolean): void }>();
 
 const { t } = useI18nTyped();
+const store = useStore();
+
+const TOKEN_PLACEHOLDER = "<o2syn-token>";
+const LOCATION_PLACEHOLDER = "<location-name>";
 
 const platform = ref<string | number>("docker");
 const selectedAgentType = ref<string | number>("protocol");
@@ -248,12 +277,17 @@ watch(
 
 const canCompose = computed(() => !!props.scriptUrl && !!props.o2Url);
 
+// PowerShell also ends a single-quoted string at a curly single quote, so each kind is doubled.
+const powerShellQuote = (v: string) => `'${v.replace(/['\u2018-\u201B]/g, "$&$&")}'`;
+
 /** One public script per platform-family, parameterized — the bash branch
  *  picks docker/k8s/linux via --platform; Windows is a wholly separate
  *  script (install.ps1, bash can't run there) with PowerShell-idiomatic
  *  params, not a --platform=windows flag (install.sh explicitly rejects
  *  that — see its own header comment). */
 const composedCommand = computed(() => {
+  const location = draftLocation.value.trim() || LOCATION_PLACEHOLDER;
+  const agentName = draftAgentName.value.trim();
   if (platform.value === "windows") {
     // install.ps1 always lives next to install.sh (o2-datasource/synthetics/),
     // same mirroring convention — no separate backend field needed for this.
@@ -262,14 +296,14 @@ const composedCommand = computed(() => {
       `& ([scriptblock]::Create((irm ${psScriptUrl}))) \``,
       `  -O2Url "${props.o2Url}" \``,
       `  -Org "${props.org || "<org>"}" \``,
-      `  -Token "${props.token || "<o2syn-token>"}" \``,
+      `  -Token "${props.token || TOKEN_PLACEHOLDER}" \``,
     ];
     if (props.locationId) {
       lines.push(`  -LocationId "${props.locationId}" \``);
     } else {
-      lines.push(`  -Location "${draftLocation.value || "<location-name>"}" \``);
+      lines.push(`  -Location ${powerShellQuote(location)} \``);
     }
-    if (draftAgentName.value) lines.push(`  -AgentName "${draftAgentName.value}"`);
+    if (agentName) lines.push(`  -AgentName ${powerShellQuote(agentName)}`);
     // Join continuation lines; the last line carries no trailing backtick.
     return lines.map((l, i) => (i === lines.length - 1 ? l.replace(/ `$/, "") : l)).join("\n");
   }
@@ -278,20 +312,22 @@ const composedCommand = computed(() => {
     `curl -sSL ${props.scriptUrl} | bash -s -- \\`,
     `  --platform=${platform.value} \\`,
     `  --o2-url=${props.o2Url} \\`,
-    `  --org=${props.org || "<org>"} \\`,
-    `  --token=${props.token || "<o2syn-token>"} \\`,
+    `  --org=${shellQuote(props.org || "<org>")} \\`,
+    `  --token=${shellQuote(props.token || TOKEN_PLACEHOLDER)} \\`,
   ];
   if (props.locationId) {
     lines.push(`  --location-id=${props.locationId} \\`);
   } else {
-    lines.push(`  --location="${draftLocation.value || "<location-name>"}" \\`);
+    lines.push(`  --location=${shellQuote(location)} \\`);
   }
   // Browser agents run the Playwright image (container-only — docker/k8s).
   if (isBrowser.value) lines.push(`  --type=browser \\`);
-  if (draftAgentName.value) lines.push(`  --agent-name="${draftAgentName.value}"`);
+  if (agentName) lines.push(`  --agent-name=${shellQuote(agentName)}`);
   // Join continuation lines; the last line carries no trailing backslash.
   return lines.map((l, i) => (i === lines.length - 1 ? l.replace(/ \\$/, "") : l)).join("\n");
 });
+
+const shownCommand = computed(() => (canCompose.value ? composedCommand.value : props.install));
 
 async function copyCommand() {
   // Guard the unpinned flow: a blank location would copy the literal
@@ -300,7 +336,7 @@ async function copyCommand() {
     toast({ variant: "error", message: t("synthetics.privateLocations.toast.locationRequired") });
     return;
   }
-  const text = canCompose.value ? composedCommand.value : props.install;
+  const text = shownCommand.value;
   if (!text) return;
   try {
     await navigator.clipboard.writeText(text);

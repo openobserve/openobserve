@@ -104,6 +104,39 @@ describe("OTableBodyRow selection marking", () => {
     expect(idle).toEqual(expect.arrayContaining([`hover:${tinted}`, `focus-visible:${tinted}`]));
   });
 
+  it.each([{ isRowSelected: true }, { isActive: true }])(
+    "drops the caller's important backgrounds and keeps its other classes with %o",
+    (state) => {
+      const rowClassFn = () =>
+        "cursor-pointer !bg-status-error-bg bg-surface-panel! hover:!bg-surface-panel dark:bg-surface-base! outline-2 !font-medium";
+      const classes = mountSelectable({ ...state, rowClassFn });
+      expect(classes.filter((c) => c.includes("bg-") && c.includes("!"))).toEqual([]);
+      expect(classes).toEqual(
+        expect.arrayContaining([
+          "bg-table-row-selected-bg",
+          "cursor-pointer",
+          "outline-2",
+          "!font-medium",
+        ]),
+      );
+    },
+  );
+
+  it("drops an important background from a static row class on a selected row", () => {
+    const classes = mountSelectable({ isRowSelected: true, rowClassFn: "!bg-surface-panel p-1" });
+    expect(classes).not.toContain("!bg-surface-panel");
+    expect(classes).toContain("p-1");
+  });
+
+  it("keeps the caller's important backgrounds on an unselected row", () => {
+    const classes = mountSelectable({
+      rowClassFn: () => "!bg-status-error-bg hover:!bg-surface-panel",
+    });
+    expect(classes).toEqual(
+      expect.arrayContaining(["!bg-status-error-bg", "hover:!bg-surface-panel"]),
+    );
+  });
+
   it("outlines a selected spine row instead of stacking a bar on the spine", () => {
     const classes = mountSelectable({ isRowSelected: true, statusBarColor: "red" });
     expect(classes).toContain("ring-accent");
