@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<bom xmlns="http://cyclonedx.org/schema/bom/1.3" serialNumber="urn:uuid:55418f24-5e3e-4357-8009-965b017b1614" version="1">
+<bom xmlns="http://cyclonedx.org/schema/bom/1.3" serialNumber="urn:uuid:5cc307bd-9a79-4121-a7a4-a188fb465cf8" version="1">
   <metadata>
-    <timestamp>2026-12-21T08:05:52.215695916Z</timestamp>
+    <timestamp>2026-12-28T08:05:58.278412300Z</timestamp>
     <tools>
       <tool>
         <vendor>CycloneDX</vendor>
