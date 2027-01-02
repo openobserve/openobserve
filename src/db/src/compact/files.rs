@@ -35,36 +35,26 @@ pub async fn get_offset_from_cache(
     r.get(&key).cloned()
 }
 
-pub async fn get_offset(org_id: &str, stream_type: StreamType, stream_name: &str) -> (i64, String) {
+pub async fn get_offset(
+    org_id: &str,
+    stream_type: StreamType,
+    stream_name: &str,
+) -> Result<(i64, String), anyhow::Error> {
     let key = mk_key(org_id, stream_type, stream_name);
     let r = CACHES.read().await;
     if let Some(val) = r.get(&key) {
-        return val.clone();
+        return Ok(val.clone());
     }
     drop(r);
 
-    let mut value = match db::get(&key).await {
-        Ok(ret) => String::from_utf8_lossy(&ret).to_string(),
-        Err(_) => String::from("0"),
-    };
-    if value.is_empty() {
-        value = String::from("0");
-    }
-    let (offset, node) = if value.contains(';') {
-        let mut parts = value.split(';');
-        let offset: i64 = parts.next().unwrap().parse().unwrap();
-        let node = parts.next().unwrap().to_string();
-        (offset, node)
-    } else {
-        (value.parse().unwrap(), String::from(""))
-    };
+    let (offset, node) = super::read_offset(&key).await?;
     // only cache the value if it's empty or it's from this node
     if node.is_empty() || LOCAL_NODE.uuid.eq(&node) {
         let mut w = CACHES.write().await;
         w.insert(key.clone(), (offset, node.clone()));
         drop(w);
     }
-    (offset, node)
+    Ok((offset, node))
 }
 
 pub async fn set_offset(
@@ -180,7 +170,9 @@ mod tests {
         .unwrap();
         sync_cache_to_db().await.unwrap();
         assert_eq!(
-            get_offset("default", "logs".into(), "compact_file").await,
+            get_offset("default", "logs".into(), "compact_file")
+                .await
+                .unwrap(),
             (OFFSET, "LOCAL".to_string())
         );
         assert_eq!(

@@ -89,13 +89,13 @@ pub async fn get_stream(
     stream_type: StreamType,
     stream_name: &str,
     date_range: Option<(&str, &str)>,
-) -> String {
+) -> Result<String, anyhow::Error> {
     let key = mk_key(org_id, stream_type, stream_name, date_range);
     let db_key = format!("/compact/delete/{key}");
-    match db::get(&db_key).await {
-        Ok(ret) => String::from_utf8_lossy(&ret).to_string(),
-        Err(_) => String::from(""),
-    }
+    let node = infra::db::get_db().await.get_if_exists(&db_key).await?;
+    Ok(node
+        .map(|node| String::from_utf8_lossy(&node).to_string())
+        .unwrap_or_default())
 }
 
 // check if stream is deleting from cache
