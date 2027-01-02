@@ -13,9 +13,120 @@
       type="font/woff2"
       crossorigin
     />
+    <style>
+      /* Sizes and dark colors copy MainLayout.vue; bootOutline.spec.ts fails when they drift. */
+      #o2-boot {
+        --boot-chrome: color-mix(in srgb, var(--boot-theme) 15%, #ffffff);
+        --boot-card: #ffffff;
+        --boot-border: transparent;
+        --boot-text: #404040;
+        position: fixed;
+        inset: 0;
+        z-index: -1;
+        box-sizing: border-box;
+        padding-block: 2.5rem 0.5rem;
+        padding-inline: 5.5rem 0.5rem;
+        background: var(--boot-chrome);
+        /* A normal load draws the real page before this delay ends, so the outline never flashes. */
+        animation: o2-boot-in 120ms 1s both;
+      }
+      #o2-boot[hidden] {
+        display: none;
+      }
+      #o2-boot[data-theme="dark"] {
+        --boot-chrome: #0e0f11;
+        --boot-card: #111111;
+        --boot-border: #454545;
+        --boot-text: #d4d4d4;
+      }
+      #o2-boot > div {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0.75rem;
+        box-sizing: border-box;
+        height: 100%;
+        border: 1px solid var(--boot-border);
+        border-radius: 0.75rem;
+        background: var(--boot-card);
+        color: var(--boot-text);
+        font:
+          0.875rem system-ui,
+          sans-serif;
+      }
+      #o2-boot button {
+        padding: 0.375rem 0.75rem;
+        border: 1px solid currentColor;
+        border-radius: 0.25rem;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+      @media (width < 48rem) {
+        #o2-boot {
+          padding-inline: 0;
+        }
+      }
+      @keyframes o2-boot-in {
+        from {
+          opacity: 0;
+        }
+      }
+    </style>
   </head>
 
   <body>
+    <div id="o2-boot" hidden><div></div></div>
+    <script>
+      // Draws the empty app frame while the bundle downloads; main.ts removes it.
+      (function () {
+        var boot = document.getElementById("o2-boot");
+        // No bundle means no app to remove the outline, so offer a reload.
+        window.addEventListener(
+          "error",
+          function (event) {
+            var target = event.target;
+            if (!target || target.tagName !== "SCRIPT" || target.type !== "module") return;
+            if (!boot.isConnected || boot.firstChild.firstChild) return;
+            var retry = document.createElement("button");
+            retry.textContent = "Refresh";
+            retry.onclick = function () {
+              location.reload();
+            };
+            boot.firstChild.append("OpenObserve could not load.", retry);
+            boot.style.zIndex = "0";
+            boot.hidden = false;
+          },
+          true,
+        );
+        var dark = false;
+        var color = null;
+        var signedIn = false;
+        try {
+          dark = localStorage.getItem("theme") === "dark";
+          color = localStorage.getItem(dark ? "customDarkColor" : "customLightColor");
+          signedIn = !!localStorage.getItem("userInfo");
+        } catch (e) {}
+        if (!/^#[0-9a-f]{6}$/i.test(color || "")) color = dark ? "#8B8DF0" : "#5A64DB";
+        boot.style.setProperty("--boot-theme", color);
+        if (dark) boot.dataset.theme = "dark";
+        // applyThemeColors() writes the same property later, so nothing has to clear it.
+        document.body.style.background =
+          "color-mix(in srgb, " + color + (dark ? " 8%, #000000)" : " 5%, #ffffff)");
+        var saved = /(?:^|; )vue3-typescript-admin-languageKey=([^;]*)/.exec(document.cookie);
+        if (/^ar\b/i.test(saved ? saved[1] : navigator.language))
+          document.documentElement.dir = "rtl";
+        // These pages have no top bar and menu.
+        var path = location.pathname.replace(/^.*?\/web(?=\/|$)/, "");
+        var bare =
+          /^\/(login|signup|logout|cb|close-tab|slack|oauth|onboarding|marketplace|public|ai\/public|ai\/toolsets\/oauth)(\/|$)/;
+        var query = new URLSearchParams(location.search);
+        if (signedIn && !bare.test(path) && !query.has("kiosk") && query.get("print") !== "true")
+          boot.hidden = false;
+      })();
+    </script>
     <div id="app"></div>
     <script>
       window.global = window;

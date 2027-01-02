@@ -18,6 +18,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { defineComponent, h } from "vue";
 import { createStore } from "vuex";
 import organizationService from "@/services/organizations";
+import { startLayoutReads } from "@/layouts/startReads";
 import { invalidateLoginData } from "@/utils/zincutils";
 import { expireSession } from "@/utils/sessionServices";
 import MainLayoutCloudMixin from "./mainLayout.mixin";
@@ -41,11 +42,19 @@ describe("MainLayoutCloudMixin", () => {
     vi.mocked(invalidateLoginData).mockClear();
   });
 
-  it.each(["true", "false"])(
-    "ends a session whose organizations are refused as an expired one, so the drafts stay, and clears the auth cookie (enterprise %s)",
-    async (isEnterprise) => {
+  // The app-start case comes first: once a layout has asked for the list, app start reads nothing.
+  it.each([
+    ["false", true],
+    ["true", false],
+    ["false", false],
+  ])(
+    "ends a session whose organizations are refused as an expired one, so the drafts stay, and clears the auth cookie (enterprise %s, asked at app start %s)",
+    async (isEnterprise, atStart) => {
       awsExports.isEnterprise = isEnterprise;
-      vi.mocked(organizationService.list).mockRejectedValueOnce({ status: 403 });
+      vi.mocked(expireSession).mockClear();
+      vi.mocked(organizationService.list).mockReset().mockRejectedValueOnce({ status: 403 });
+      if (atStart) startLayoutReads("me@x.io");
+      expect(organizationService.list).toHaveBeenCalledTimes(atStart ? 1 : 0);
       const store = createStore({ state: { userInfo: { email: "me@x.io" } } });
       const dispatch = vi.spyOn(store, "dispatch");
       let getDefaultOrganization!: (store: unknown) => Promise<void>;
@@ -62,6 +71,7 @@ describe("MainLayoutCloudMixin", () => {
       await getDefaultOrganization(store);
       await flushPromises();
 
+      expect(organizationService.list).toHaveBeenCalledTimes(1);
       expect(invalidateLoginData).toHaveBeenCalledTimes(1);
       expect(expireSession).toHaveBeenCalledWith(store);
       expect(dispatch).not.toHaveBeenCalledWith("logout", expect.anything());

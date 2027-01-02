@@ -14,7 +14,10 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { flushPromises, mount } from "@vue/test-utils";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import type { AssistantRuntime } from "@/composables/assistant/runtime";
+import { runtimeHandle, setRuntimeHandle } from "@/composables/assistant/runtimeHandle";
 
 import { fakeAssistant, fakeRouter } from "../__tests__/fakeAssistant";
 import AssistantSkipLink, { skipTarget } from "./AssistantSkipLink.vue";
@@ -24,16 +27,15 @@ import brandLocale from "@/locales/languages/en-US.json";
 
 const brandNames = brandLocale.brand;
 
-const { fake } = vi.hoisted(() => ({ fake: { current: null as any } }));
+const fake: { current: ReturnType<typeof fakeAssistant> | null } = { current: null };
 
-vi.mock("@/composables/assistant", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/composables/assistant")>()),
-  useAssistantStore: () => fake.current.store,
-  useAssistantHistory: () => fake.current.history,
-}));
+const buildRuntime = () =>
+  setRuntimeHandle({ store: fake.current!.store } as unknown as AssistantRuntime);
 
-async function setup(path = "/logs") {
+async function setup(path = "/logs", built = true) {
   fake.current = fakeAssistant();
+  setRuntimeHandle(null);
+  if (built) buildRuntime();
   const router = fakeRouter();
   await router.push(path);
   const wrapper = mount(AssistantSkipLink, {
@@ -61,6 +63,7 @@ beforeEach(() => {
 afterEach(() => {
   document.body.innerHTML = "";
   closeLockedPanel();
+  setRuntimeHandle(null);
 });
 
 describe("AssistantSkipLink", () => {
@@ -78,6 +81,20 @@ describe("AssistantSkipLink", () => {
     expect(
       wrapper.get('[data-test="assistant-skip-link"]').element.parentElement?.className,
     ).toContain("sr-only");
+  });
+
+  it("builds no runtime of its own, and appears once one restores an open sidebar", async () => {
+    const { wrapper, store } = await setup("/logs", false);
+    expect(runtimeHandle().value).toBeNull();
+    store.createSession({
+      origin: { entryKind: "header_button", objectKind: "none", container: "sidebar" },
+    });
+    store.open({ kind: "sidebar" }, { focus: "none" });
+    await flushPromises();
+    expect(wrapper.find('[data-test="assistant-skip-link"]').exists()).toBe(false);
+    buildRuntime();
+    await flushPromises();
+    expect(wrapper.find('[data-test="assistant-skip-link"]').exists()).toBe(true);
   });
 
   it("also renders for the locked sidebar", async () => {

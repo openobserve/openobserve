@@ -243,6 +243,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
+import { ASSISTANT_WAIT_MS, whenPageSettled } from "@/utils/whenPageSettled";
 import { configFullQuery } from "@/services/config.queries";
 import { orgSettingsQuery } from "@/services/organizations.queries";
 import ONavbar from "@/lib/core/Navbar/ONavbar.vue";
@@ -303,7 +304,7 @@ import { setLanguage } from "../utils/cookies";
 import { getLocale, loadSecurityMessages, securityMessagesRevision } from "../locales";
 
 import { assistantSignOut } from "@/utils/assistant/assistantSignOut";
-import { askOrigin, runtimeHandle } from "@/composables/assistant/pure";
+import { askOrigin, assistantWasOpen, runtimeHandle } from "@/composables/assistant/pure";
 import MainLayoutOpenSourceMixin from "@/mixins/mainLayout.mixin";
 import MainLayoutCloudMixin from "@/enterprise/mixins/mainLayout.mixin";
 
@@ -714,7 +715,7 @@ export default defineComponent({
     const route = useRoute();
 
     // The side panel's large code loads once the browser is idle, or at once when a link or a click opens the panel.
-    const assistantReady = ref(false);
+    const assistantReady = ref(assistantWasOpen());
     const assistantRuntime = runtimeHandle();
     watch(
       () => !!route.query.assistant || !!assistantRuntime.value?.store.anyContainerVisible(),
@@ -724,10 +725,7 @@ export default defineComponent({
       { immediate: true },
     );
     onMounted(() => {
-      const load = () => (assistantReady.value = true);
-      if (typeof window.requestIdleCallback === "function")
-        window.requestIdleCallback(load, { timeout: 3000 });
-      else setTimeout(load, 1500);
+      whenPageSettled(() => (assistantReady.value = true), ASSISTANT_WAIT_MS);
     });
 
     // The compare drawer opens from the URL, so its host loads the first time a link asks for it.

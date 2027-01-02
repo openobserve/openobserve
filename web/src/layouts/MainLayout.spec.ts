@@ -34,6 +34,13 @@ import { useConfirmDialog } from "@/composables/useConfirmDialog";
 import { useLeaveGuard } from "@/lib/forms/SaveBar/useLeaveGuard";
 import { useSampleDataSession } from "@/composables/sampleData/useSampleDataSession";
 
+vi.mock("@/utils/whenPageSettled", () => ({
+  ASSISTANT_WAIT_MS: 0,
+  whenPageSettled: (task: () => void) =>
+    typeof window.requestIdleCallback === "function"
+      ? window.requestIdleCallback(task)
+      : setTimeout(task, 1500),
+}));
 const EXPIRED_MICROS = (Date.now() - 30 * 24 * 60 * 60 * 1000) * 1000;
 
 // Mock cookies module

@@ -22,6 +22,13 @@ import i18n from "@/locales";
 import { setRuntimeHandle } from "@/composables/assistant/runtimeHandle";
 import type { AssistantRuntime } from "@/composables/assistant/runtime";
 
+vi.mock("@/utils/whenPageSettled", () => ({
+  ASSISTANT_WAIT_MS: 0,
+  whenPageSettled: (task: () => void) =>
+    typeof window.requestIdleCallback === "function"
+      ? window.requestIdleCallback(task)
+      : setTimeout(task, 1500),
+}));
 vi.mock("@/services/config", () => ({
   default: { get_config_full: vi.fn(() => new Promise(() => {})) },
 }));
@@ -157,6 +164,33 @@ describe("MainLayout — assistant hosts wait for idle", () => {
     expect(hostShown()).toBe(true);
     expect(layerShown()).toBe(true);
   });
+
+  it.each([
+    [
+      "a side panel",
+      "placement",
+      { placement: { kind: "sidebar" }, previousPlacement: null },
+      true,
+    ],
+    ["a chat window", "windows", [{ sid: "a", state: "open" }], true],
+    [
+      "a closed panel",
+      "placement",
+      { placement: { kind: "hidden" }, previousPlacement: { kind: "sidebar" } },
+      false,
+    ],
+  ])(
+    "after a reload that left %s, mounts at once only if it was open",
+    async (_name, key, value, shown) => {
+      sessionStorage.setItem(`o2.assistant.${key}:user`, JSON.stringify(value));
+      try {
+        await mountAt("/logs");
+        expect(hostShown()).toBe(shown);
+      } finally {
+        sessionStorage.removeItem(`o2.assistant.${key}:user`);
+      }
+    },
+  );
 
   it("mounts at once for an assistant deep link", async () => {
     await mountAt("/logs?assistant=open");

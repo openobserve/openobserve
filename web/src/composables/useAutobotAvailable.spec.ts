@@ -15,20 +15,24 @@
 
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { defineComponent, h, reactive } from "vue";
+import { defineComponent, h, ref } from "vue";
 
+import type { AssistantRuntime } from "@/composables/assistant/runtime";
+import { setRuntimeHandle } from "@/composables/assistant/runtimeHandle";
 import store from "@/test/unit/helpers/store";
 
 import { useAutobotAvailable } from "./useAutobotAvailable";
 
-const assistant = vi.hoisted(() => ({ canChat: { value: true } }));
-vi.mock("@/composables/assistant", async () => {
-  const { computed, reactive: live } = await import("vue");
-  const canChat = live(assistant.canChat);
-  return {
-    useAssistantCapability: () => ({ assistantCanChat: computed(() => canChat.value) }),
-  };
+// The runtime chunk must stay out of whatever page asks.
+const loaded = vi.hoisted(() => vi.fn());
+vi.mock("@/composables/assistant", () => {
+  loaded();
+  return {};
 });
+
+const canChat = ref(true);
+const buildRuntime = () =>
+  setRuntimeHandle({ capability: { assistantCanChat: canChat } } as unknown as AssistantRuntime);
 
 const mountProbe = () => {
   let available!: ReturnType<typeof useAutobotAvailable>;
@@ -50,24 +54,27 @@ describe("useAutobotAvailable", () => {
   beforeEach(() => {
     zoConfig = { ...store.state.zoConfig };
     store.state.zoConfig = { ...zoConfig, ai_enabled: true, features: {} };
-    reactive(assistant.canChat).value = true;
+    canChat.value = true;
   });
 
   afterEach(() => {
     store.state.zoConfig = zoConfig;
+    setRuntimeHandle(null);
   });
 
   it("is true once the assistant loads, with AI on, the license offering it and a gate that can chat", async () => {
     const { available } = mountProbe();
-    expect(available()).toBe(false);
     await flushPromises();
+    expect(available()).toBe(false);
+    expect(loaded).not.toHaveBeenCalled();
+    buildRuntime();
     expect(available()).toBe(true);
   });
 
   it("follows the gate as it changes", async () => {
+    buildRuntime();
     const { available } = mountProbe();
-    await flushPromises();
-    reactive(assistant.canChat).value = false;
+    canChat.value = false;
     expect(available()).toBe(false);
   });
 
@@ -77,8 +84,8 @@ describe("useAutobotAvailable", () => {
     ["AI is off", { ai_enabled: false, features: {} }],
   ])("is false when %s, as the header shows no chat button", async (_case, config) => {
     store.state.zoConfig = { ...zoConfig, ...config };
+    buildRuntime();
     const { available } = mountProbe();
-    await flushPromises();
     expect(available()).toBe(false);
   });
 });
