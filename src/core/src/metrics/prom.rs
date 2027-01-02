@@ -47,7 +47,7 @@ use infra::{
     schema::SchemaCache,
 };
 use ingestion_common::IngestUser;
-use promql::utils::absent_label_rejects_all;
+use promql::{ast::value_alias::alias_matchers, utils::absent_label_rejects_all};
 use promql_parser::{label::MatchOp, parser};
 use proto::prometheus_rpc;
 use schema::stream_schema_exists;
@@ -408,7 +408,10 @@ pub async fn remote_write(
             columnar::push_label(
                 &mut label_pairs,
                 &mut label_index,
-                (format_label_name_cow(name), Cow::Borrowed(value)),
+                (
+                    metric_label_storage_name(format_label_name_cow(name)),
+                    Cow::Borrowed(value),
+                ),
             );
         }
 
@@ -912,7 +915,7 @@ fn metadata_search_request(sql: String, start: i64, end: i64) -> config::meta::s
 
 pub async fn get_series(
     org_id: &str,
-    selector: Option<parser::VectorSelector>,
+    mut selector: Option<parser::VectorSelector>,
     start: i64,
     end: i64,
 ) -> Result<Vec<serde_json::Value>> {
@@ -929,6 +932,7 @@ pub async fn get_series(
         // `db::schema::get` never fails, so it's safe to unwrap
         .unwrap();
 
+    selector.iter_mut().for_each(alias_matchers);
     if selector_matches_nothing(&schema, selector.as_ref()) {
         return Ok(vec![]);
     }
@@ -1036,7 +1040,7 @@ fn family_stats(
 pub async fn get_label_values(
     org_id: &str,
     label_name: String,
-    selector: Option<parser::VectorSelector>,
+    mut selector: Option<parser::VectorSelector>,
     start: i64,
     end: i64,
 ) -> Result<Vec<String>> {
@@ -1088,6 +1092,8 @@ pub async fn get_label_values(
         .await
         // `db::schema::get` never fails, so it's safe to unwrap
         .unwrap();
+    let label_name = metric_label_storage_name(Cow::Owned(label_name)).into_owned();
+    selector.iter_mut().for_each(alias_matchers);
     if schema.field_with_name(&label_name).is_err()
         || is_metrics_hash_excluded_label(&label_name)
         || selector_matches_nothing(&schema, selector.as_ref())

@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::borrow::Cow;
+
 use arrow_schema::Schema;
 use hashbrown::HashMap;
 use proto::prometheus_rpc;
@@ -79,6 +81,8 @@ pub const NAME_LABEL: &str = "__name__";
 pub const TYPE_LABEL: &str = "__type__";
 pub const HASH_LABEL: &str = "__hash__";
 pub const VALUE_LABEL: &str = "value";
+/// Where a label named `value` is stored, named the way Prometheus renames a conflicting label.
+pub const EXPORTED_VALUE_LABEL: &str = "exported_value";
 pub const BUCKET_LABEL: &str = "le";
 pub const QUANTILE_LABEL: &str = "quantile";
 pub const METADATA_LABEL: &str = "prom_metadata"; // for schema metadata key
@@ -109,6 +113,15 @@ pub const METRICS_HASH_EXCLUDED_LABELS: &[&str] = &[
     crate::TIMESTAMP_COL_NAME,
     crate::INDEX_FIELD_NAME_FOR_ALL,
 ];
+
+/// The column a label is stored in: the `value` column holds the sample, never a label.
+pub fn metric_label_storage_name(name: Cow<'_, str>) -> Cow<'_, str> {
+    if name == VALUE_LABEL {
+        Cow::Borrowed(EXPORTED_VALUE_LABEL)
+    } else {
+        name
+    }
+}
 
 /// The stream that holds `metric`'s exemplars.
 pub fn exemplars_stream_name(metric: &str) -> String {
