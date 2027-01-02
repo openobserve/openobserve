@@ -31,6 +31,7 @@
   <OTable
     v-else
     ref="tableRef"
+    :class="stickyHeaderClass"
     :data="rows"
     :columns="columns"
     row-key="rowKey"
@@ -148,6 +149,7 @@ import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import SiemRunsNote from "@/components/alerts/SiemRunsNote.vue";
 import { useSiemRuns } from "@/composables/alerts/useSiemRuns";
 import useExternalColumnToggle from "@/composables/useExternalColumnToggle";
+import usePageStickyTableHeader from "@/composables/usePageStickyTableHeader";
 import { conditionSummary } from "@/utils/alerts/runOutcome";
 import { historyStatusOf } from "@/utils/alerts/ackState";
 import {
@@ -173,6 +175,7 @@ const store = useStore();
 const { mode } = useSiemRuns(() => props.isSiem);
 
 const tableRef = ref<{ hasResizedColumns: boolean; resetColumnSizes: () => void } | null>(null);
+const stickyHeaderClass = usePageStickyTableHeader(tableRef);
 const { columnVisibility, setColumnVisibility } = useExternalColumnToggle(
   "alert-evaluation-history",
 );

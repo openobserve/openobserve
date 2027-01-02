@@ -224,13 +224,18 @@
     </OContent>
 
     <!-- The one scroller: the chart scrolls away, the tabs and history range stick, the tables grow. -->
-    <div v-else class="flex h-full min-h-0 flex-col overflow-y-auto">
+    <div
+      v-else
+      data-page-scroller
+      class="flex h-full min-h-0 flex-col overflow-y-auto"
+      :style="{ '--page-sticky-top': `${stickyBarHeight}px` }"
+    >
       <template v-if="isCompositeAlert">
         <OContent class="shrink-0 py-4">
           <CompositeAlertDetail v-if="alert" :alert="alert" />
         </OContent>
 
-        <div class="bg-surface-base sticky top-0 z-30 shrink-0">
+        <div ref="stickyBar" class="bg-surface-base sticky top-0 z-30 shrink-0">
           <OTabs v-model="activeTab" dense bordered data-test="alerts-alertdetail-tabs">
             <OTab name="history" :label="t('alerts.history')" icon="history" />
             <OTab name="configuration" :label="t('alerts.configuration')" icon="settings" />
@@ -318,7 +323,7 @@
            self-aligns to the px-page-edge grid) and carries its own bottom
            divider via `bordered`. -->
         <!-- Waits for the alert: an SLO or anomaly alert has no chart, and tabs painted under the placeholder would jump up. -->
-        <div v-if="alert" class="bg-surface-base sticky top-0 z-30 shrink-0">
+        <div v-if="alert" ref="stickyBar" class="bg-surface-base sticky top-0 z-30 shrink-0">
           <OTabs v-model="activeTab" dense bordered data-test="alerts-alertdetail-tabs">
             <!-- Custom trigger content: OTab's default slot exists for exactly
                this (badges) — prop-driven label/icon cannot carry the firing
@@ -540,6 +545,7 @@ import {
   resourceFailureStatus,
 } from "@/components/commandPalette/useRecentlyViewed";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { useElementSize } from "@vueuse/core";
 import { useQuery } from "@tanstack/vue-query";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import { useRoute, useRouter } from "vue-router";
@@ -670,6 +676,9 @@ const unavailableTitle = computed<I18nText | null>(() => {
 // `clip` hides overflow without becoming a scroll box, which would stop the pager sticking to the page.
 const STICKY_PAGER =
   "overflow-clip! [&_:has(>*>[data-test=o2-table-pagination-bottom])]:overflow-clip! [&_[data-test=o2-table-pagination-bottom]]:bg-surface-base [&_[data-test=o2-table-pagination-bottom]]:sticky [&_[data-test=o2-table-pagination-bottom]]:bottom-0 [&_[data-test=o2-table-pagination-bottom]]:z-10";
+// The table column names stick right below this bar, which wraps to two rows on a phone.
+const stickyBar = ref<HTMLElement | null>(null);
+const { height: stickyBarHeight } = useElementSize(stickyBar, undefined, { box: "border-box" });
 const activeTab = ref<string | number>("history");
 // Simple alerts only: which reading of "history" the tab shows. Evaluations
 // is the default — the transitions log is write-on-change, so it answers

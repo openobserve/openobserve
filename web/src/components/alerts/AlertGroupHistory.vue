@@ -59,6 +59,7 @@
 
     <OTable
       ref="tableRef"
+      :class="stickyHeaderClass"
       :data="rows"
       :columns="columns"
       row-key="rowKey"
@@ -137,6 +138,7 @@ import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import type { AlertGroup, AlertGroupTransition } from "@/ts/interfaces/alert";
 import useExternalColumnToggle from "@/composables/useExternalColumnToggle";
+import usePageStickyTableHeader from "@/composables/usePageStickyTableHeader";
 import { levelChangesEmptyText } from "@/utils/alerts/levelChanges";
 import { TRANSITIONS_LIMIT } from "@/utils/alerts/historyRange";
 
@@ -163,6 +165,7 @@ const emit = defineEmits<{
 const { t, locale } = useI18nTyped();
 const store = useStore();
 const tableRef = ref<{ hasResizedColumns: boolean; resetColumnSizes: () => void } | null>(null);
+const stickyHeaderClass = usePageStickyTableHeader(tableRef);
 const { columnVisibility, setColumnVisibility } = useExternalColumnToggle("alert-group-history");
 
 const capCount = computed(() => raw(new Intl.NumberFormat(locale.value).format(TRANSITIONS_LIMIT)));
