@@ -45,6 +45,7 @@ import SecurityRecordDrawer, {
 } from "@/components/security/SecurityRecordDrawer.vue";
 import SecurityKeyValues, { type KeyValueRow } from "@/components/security/SecurityKeyValues.vue";
 import streamService from "@/services/stream";
+import { usePruneSelection } from "@/composables/security/usePruneSelection";
 import { useSiemDetections } from "@/composables/security/useSiemDetections";
 import {
   forbiddenReason,
@@ -503,11 +504,17 @@ const ruleStats = computed<StatItem[]>(() => [
 ]);
 
 const selectedRuleIds = ref<string[]>([]);
+// Rules the table stops showing leave the selection, so a bulk install never reaches them.
+usePruneSelection(
+  selectedRuleIds,
+  () => filteredRules.value.map((r) => r.id),
+  () => !rulesLoading.value && !streamsLoading.value && !checksLoading.value,
+);
 const bulkOpen = ref(false);
 const canBulkInstall = (row: RuleRow) =>
   canAuthor.value && !installPending.value && row.runnable.length > 0;
 const bulkRules = computed<BulkRule[]>(() =>
-  ruleRows.value
+  filteredRules.value
     .filter((r) => selectedRuleIds.value.includes(r.id) && canBulkInstall(r))
     .map((r) => {
       // A rule already on some streams installs on the rest; one on every stream is reinstalled.

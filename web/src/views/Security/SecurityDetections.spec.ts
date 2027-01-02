@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import type { Router } from "vue-router";
 import store from "@/test/unit/helpers/store";
@@ -36,6 +36,7 @@ import {
 
 const toastMock = vi.hoisted(() => vi.fn());
 const confirmMock = vi.hoisted(() => vi.fn());
+const lookupGate = vi.hoisted(() => ({ wait: null as Promise<void> | null }));
 
 vi.mock("@/services/alerts", async (importOriginal) => {
   const { automockService } = await import("@/test/unit/helpers/mockService");
@@ -45,9 +46,10 @@ vi.mock("@/services/securityCases", async (importOriginal) => {
   const { automockService } = await import("@/test/unit/helpers/mockService");
   return automockService(await importOriginal<typeof import("@/services/securityCases")>());
 });
-vi.mock("@/composables/security/useSecurityAccess", async () => {
+vi.mock("@/composables/security/useSecurityAccess", async (importOriginal) => {
   const f = await import("./__fixtures__/securityFixtures");
   return {
+    ...(await importOriginal<typeof import("@/composables/security/useSecurityAccess")>()),
     useSecurityAccess: f.mockSecurityAccess,
     loadSecurityAccess: async () => ({ read: true, ...f.accessGrants }),
     isSecurityGated: () => false,
@@ -60,6 +62,23 @@ vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => ({
 vi.mock("@/composables/useConfirmDialog", () => ({
   useConfirmDialog: () => ({ confirm: confirmMock }),
 }));
+vi.mock("@/composables/security/useDetectionAutoResolve", async (importOriginal) => {
+  const real =
+    await importOriginal<typeof import("@/composables/security/useDetectionAutoResolve")>();
+  return {
+    ...real,
+    useDetectionAutoResolve: (...args: Parameters<typeof real.useDetectionAutoResolve>) => {
+      const one = real.useDetectionAutoResolve(...args);
+      return {
+        ...one,
+        confirmDelete: async (...ask: Parameters<typeof one.confirmDelete>) => {
+          await lookupGate.wait;
+          return one.confirmDelete(...ask);
+        },
+      };
+    },
+  };
+});
 vi.mock("@/components/security/SecurityNewDetectionDialog.vue", () => ({
   default: { name: "SecurityNewDetectionDialog", template: "<div />" },
 }));
@@ -224,6 +243,198 @@ describe("SecurityDetections", () => {
     await flushPromises();
     expect(rowOf(w, RULE_ACCESS_KEY.title)).toBeUndefined();
     expect(rowOf(w, RULE_STOP_LOGGING.title)).toBeDefined();
+  });
+
+  describe("bulk selection under filters", () => {
+    const BOTH = ["alert-stop-logging", "alert-access-key"];
+    const select = async (w: VueWrapper, ids: string[]) => {
+      w.findComponent('[data-test="security-detections-table"]').vm.$emit(
+        "update:selectedIds",
+        ids,
+      );
+      await flushPromises();
+    };
+    const tableSelection = (w: VueWrapper) =>
+      w.findComponent({ name: "OTable" }).props("selectedIds") as string[];
+
+    beforeEach(() => {
+      confirmMock.mockResolvedValue(true);
+      vi.mocked(alertsService.bulkDelete).mockResolvedValue(okResponse({}) as never);
+      vi.mocked(alertsService.bulkToggleState).mockResolvedValue(okResponse({}) as never);
+    });
+
+    it("drops selected detections a search hides, so bulk delete confirms and sends only visible ones", async () => {
+      const w = await mountView();
+      await select(w, BOTH);
+      await w.find('[data-test="security-detections-search"] input').setValue("T1098");
+      await flushPromises();
+      expect(tableSelection(w)).toEqual(["alert-access-key"]);
+      await w.find('[data-test="security-detections-bulk-delete"]').trigger("click");
+      await flushPromises();
+      expect(confirmMock).toHaveBeenCalledWith(
+        expect.objectContaining({ title: expect.stringMatching(/\b1\b/) }),
+      );
+      expect(alertsService.bulkDelete).toHaveBeenCalledWith(
+        "default",
+        { ids: ["alert-access-key"] },
+        "default",
+      );
+    });
+
+    it("drops selected detections a stat facet hides before a bulk disable", async () => {
+      const w = await mountView();
+      await select(w, BOTH);
+      await w.get('[data-test="security-detections-stat-fired"]').trigger("click");
+      await flushPromises();
+      expect(tableSelection(w)).toEqual(["alert-stop-logging"]);
+      await w.find('[data-test="security-detections-bulk-disable"]').trigger("click");
+      await flushPromises();
+      expect(alertsService.bulkToggleState).toHaveBeenCalledWith(
+        "default",
+        false,
+        expect.objectContaining({ ids: ["alert-stop-logging"] }),
+        "default",
+      );
+    });
+
+    it("drops selected detections the severity filter hides", async () => {
+      const w = await mountView();
+      await select(w, BOTH);
+      w.findComponent('[data-test="security-detections-severity"]').vm.$emit(
+        "update:modelValue",
+        "high",
+      );
+      await flushPromises();
+      expect(tableSelection(w)).toEqual(["alert-stop-logging"]);
+      await w.find('[data-test="security-detections-bulk-delete"]').trigger("click");
+      await flushPromises();
+      expect(alertsService.bulkDelete).toHaveBeenCalledWith(
+        "default",
+        { ids: ["alert-stop-logging"] },
+        "default",
+      );
+    });
+
+    it("keeps a selection that stays visible through a filter change", async () => {
+      const w = await mountView();
+      await select(w, ["alert-access-key"]);
+      await w.find('[data-test="security-detections-search"] input').setValue("T1098");
+      await flushPromises();
+      expect(tableSelection(w)).toEqual(["alert-access-key"]);
+    });
+
+    it("clears the selection when a failed firings load empties the table, and keeps it from coming back", async () => {
+      const w = await mountView();
+      await w.get('[data-test="security-detections-stat-fired"]').trigger("click");
+      await flushPromises();
+      await select(w, ["alert-stop-logging"]);
+      vi.mocked(alertsService.getHistorySummary).mockRejectedValue(new Error("summary failed"));
+      await w.find('[data-test="security-detections-refresh"]').trigger("click");
+      await flushPromises();
+      expect(w.findComponent({ name: "OTable" }).props("data")).toEqual([]);
+      expect(w.find('[data-test="security-detections-firings-error"]').exists()).toBe(true);
+      expect(tableSelection(w)).toEqual([]);
+      vi.mocked(alertsService.getHistorySummary).mockResolvedValue(
+        historySummaryResponse() as never,
+      );
+      await w.find('[data-test="security-detections-refresh"]').trigger("click");
+      await flushPromises();
+      expect(w.find('[data-test="security-detections-firings-error"]').exists()).toBe(false);
+      expect(tableSelection(w)).toEqual([]);
+    });
+
+    it("keeps the selection while a refresh is in flight, and when the same rows return", async () => {
+      const w = await mountView();
+      await select(w, BOTH);
+      let finish: (value: unknown) => void = () => {};
+      vi.mocked(alertsService.listByFolderId).mockReturnValue(
+        new Promise((resolve) => (finish = resolve)) as never,
+      );
+      await w.find('[data-test="security-detections-refresh"]').trigger("click");
+      await flushPromises();
+      expect(tableSelection(w)).toEqual(BOTH);
+      finish(alertListResponse());
+      await flushPromises();
+      expect(tableSelection(w)).toEqual(BOTH);
+    });
+
+    it("deletes nothing when the list load fails and the table shows only the error", async () => {
+      const w = await mountView();
+      await select(w, BOTH);
+      vi.mocked(alertsService.listByFolderId).mockRejectedValue(new Error("list failed"));
+      await w.find('[data-test="security-detections-refresh"]').trigger("click");
+      await flushPromises();
+      expect(w.findComponent({ name: "OTable" }).props("error")).toBeTruthy();
+      expect(tableSelection(w)).toEqual([]);
+      const button = w.find('[data-test="security-detections-bulk-delete"]');
+      if (button.exists()) await button.trigger("click");
+      await flushPromises();
+      expect(alertsService.bulkDelete).not.toHaveBeenCalled();
+    });
+
+    it("prunes a row disabled under the Enabled facet even while the firings summary failed", async () => {
+      const w = await mountView();
+      await w.get('[data-test="security-detections-stat-enabled"]').trigger("click");
+      await flushPromises();
+      await select(w, BOTH);
+      vi.mocked(alertsService.getHistorySummary).mockRejectedValue(new Error("summary failed"));
+      await w.find('[data-test="security-detections-refresh"]').trigger("click");
+      await flushPromises();
+      expect(w.find('[data-test="security-detections-firings-error"]').exists()).toBe(true);
+      await w.find('[data-test="security-detections-toggle-alert-stop-logging"]').trigger("click");
+      await flushPromises();
+      expect(tableSelection(w)).toEqual(["alert-access-key"]);
+      await w.get('[data-test="security-detections-stat-enabled"]').trigger("click");
+      await flushPromises();
+      expect(tableSelection(w)).toEqual(["alert-access-key"]);
+    });
+
+    it("drops a detection disabled from its row switch under the Enabled facet, for good", async () => {
+      const w = await mountView();
+      await w.get('[data-test="security-detections-stat-enabled"]').trigger("click");
+      await flushPromises();
+      await select(w, BOTH);
+      await w.find('[data-test="security-detections-toggle-alert-stop-logging"]').trigger("click");
+      await flushPromises();
+      expect(tableSelection(w)).toEqual(["alert-access-key"]);
+      await w.get('[data-test="security-detections-stat-enabled"]').trigger("click");
+      await flushPromises();
+      expect(tableSelection(w)).toEqual(["alert-access-key"]);
+    });
+
+    it("deletes nothing a search hid while the delete confirm was open", async () => {
+      let answer: (ok: boolean) => void = () => {};
+      confirmMock.mockReturnValue(new Promise<boolean>((resolve) => (answer = resolve)));
+      const w = await mountView();
+      await select(w, BOTH);
+      await w.find('[data-test="security-detections-bulk-delete"]').trigger("click");
+      await flushPromises();
+      await w.find('[data-test="security-detections-search"] input').setValue("T1098");
+      await flushPromises();
+      answer(true);
+      await flushPromises();
+      expect(alertsService.bulkDelete).not.toHaveBeenCalled();
+      expect(tableSelection(w)).toEqual(["alert-access-key"]);
+    });
+
+    it("shows no confirm and deletes nothing when a search narrows the selection during the AutoResolve lookup", async () => {
+      let release: () => void = () => {};
+      lookupGate.wait = new Promise<void>((resolve) => (release = resolve));
+      onTestFinished(() => {
+        lookupGate.wait = null;
+      });
+      const w = await mountView();
+      await select(w, BOTH);
+      await w.find('[data-test="security-detections-bulk-delete"]').trigger("click");
+      await flushPromises();
+      await w.find('[data-test="security-detections-search"] input').setValue("T1098");
+      await flushPromises();
+      release();
+      await flushPromises();
+      expect(confirmMock).not.toHaveBeenCalled();
+      expect(alertsService.bulkDelete).not.toHaveBeenCalled();
+      expect(tableSelection(w)).toEqual(["alert-access-key"]);
+    });
   });
 
   it("marks a detection whose notifications fail instead of showing it healthy", async () => {
