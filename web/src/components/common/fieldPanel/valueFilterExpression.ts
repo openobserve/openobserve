@@ -21,11 +21,10 @@ export const joinValueConditions = (
   const or = casing === "upper" ? " OR " : " or ";
   const and = casing === "upper" ? " AND " : " and ";
   const includePart = include.length > 1 ? `(${include.join(or)})` : (include[0] ?? "");
-  // `f != 'c'` is unknown on a null row, so with null included each exclusion lets null through.
-  const excludeParts =
-    includePart && nullCondition
-      ? exclude.map((condition) => `(${condition}${or}${nullCondition})`)
-      : exclude;
+  // `f != 'c'` is unknown on a null row, so with a null condition each exclusion lets null through.
+  const excludeParts = nullCondition
+    ? exclude.map((condition) => `(${condition}${or}${nullCondition})`)
+    : exclude;
   if (!excludeParts.length) return includePart;
   if (!includePart && excludeParts.length === 1) return excludeParts[0];
   return `(${[includePart, ...excludeParts].filter(Boolean).join(and)})`;

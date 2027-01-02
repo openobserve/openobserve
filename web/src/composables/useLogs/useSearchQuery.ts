@@ -173,6 +173,8 @@ const extractFilterColumnsOf = (expression: any): any[] => {
       traverse(node.right);
     } else if (node.type === "function" && node.args?.type === "expr_list") {
       node.args.value.forEach((arg: any) => traverse(arg));
+    } else if (node.type === "cast" || node.type === "unary_expr") {
+      traverse(node.expr);
     }
   };
   traverse(expression);
@@ -183,7 +185,7 @@ const checkFilterFields = (filter: string, streams: string[], fields: MultiStrea
   const parsed = fields.parse("select * from stream where " + filter);
   const filterColumns = extractFilterColumnsOf(parsed?.where);
   const errors: FilterFieldError[] = [];
-  const missing = new Set<string>();
+  const missing = new Map<string, Set<string>>();
   let mapping: Map<string, Record<string, string>> | null = null;
 
   for (const column of filterColumns) {
@@ -218,7 +220,9 @@ const checkFilterFields = (filter: string, streams: string[], fields: MultiStrea
     if (matching.length === 0 && missingForField.length === streams.length) {
       errors.push({ kind: "missing", field: fieldName });
     }
-    missingForField.forEach((stream) => missing.add(stream));
+    for (const stream of missingForField) {
+      missing.set(stream, (missing.get(stream) ?? new Set()).add(fieldName));
+    }
   }
   return {
     errors,
@@ -241,6 +245,45 @@ const rewriteArmWhere = (
   const unparsed = fields.unparse(parsed).replace(/`/g, '"');
   const at = unparsed.search(/\sWHERE\s/i);
   return at < 0 ? where : unparsed.slice(at).replace(/^\sWHERE\s/i, "");
+};
+
+// The WHERE of a stream without `fields`, where each of them reads as null: "" when every row passes, null when a condition still needs one.
+const whereWithoutFields = (
+  where: string,
+  stream: string,
+  fields: Set<string>,
+  context: MultiStreamFieldContext,
+): string | null => {
+  const isMissing = (column: any) => fields.has(columnName(column) ?? "");
+  const readsMissing = (node: any): boolean => {
+    if (!node || typeof node !== "object") return false;
+    if (node.type === "column_ref") return isMissing(node.column);
+    return Object.values(node).some(readsMissing);
+  };
+  // Returns null for a condition that holds on every row.
+  const fold = (node: any): any => {
+    const op = String(node?.operator ?? "").toUpperCase();
+    // `f is not true` holds on null too.
+    const holdsOnNull =
+      (op === "IS" && node.right?.type === "null") ||
+      (op === "IS NOT" && node.right?.type === "bool");
+    if (holdsOnNull && node.left?.type === "column_ref") {
+      return isMissing(node.left.column) ? null : node;
+    }
+    if (op !== "AND" && op !== "OR") return node;
+    const left = fold(node.left);
+    const right = fold(node.right);
+    if (op === "OR") return left && right ? { ...node, left, right } : null;
+    return left && right ? { ...node, left, right } : (left ?? right);
+  };
+  const parsed = context.parse(`select * from "${stream}" WHERE ${where}`);
+  if (!parsed?.where) return null;
+  parsed.where = fold(parsed.where);
+  if (!parsed.where) return "";
+  if (readsMissing(parsed.where)) return null;
+  const unparsed = context.unparse(parsed).replace(/`/g, '"');
+  const at = unparsed.search(/\sWHERE\s/i);
+  return at < 0 ? null : unparsed.slice(at).replace(/^\sWHERE\s/i, "");
 };
 
 // Arms are joined on one line, where a -- comment would swallow every later arm and the ORDER BY.
@@ -306,16 +349,18 @@ export function resolveFiltersForStreams(
   result.filterColumns = check.filterColumns;
   result.fieldMapping = check.mapping;
   for (const stream of streams) {
-    if (check.missing.has(stream)) {
+    const missing = check.missing.get(stream);
+    const armWhere = missing ? whereWithoutFields(where, stream, missing, fields) : where;
+    if (armWhere === null) {
       result.excluded.push({ stream, reason: "missing_field" });
       continue;
     }
     const mapping = check.mapping?.get(stream);
-    if (!mapping && !referencesStreamName(where)) {
+    if (!missing && !mapping && !referencesStreamName(where)) {
       result.perStream.set(stream, where);
       continue;
     }
-    const rewritten = rewriteArmWhere(where, stream, mapping, fields);
+    const rewritten = armWhere && rewriteArmWhere(armWhere, stream, mapping, fields);
     result.perStream.set(stream, rewritten);
     result.armRewrites.set(stream, rewritten);
   }

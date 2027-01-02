@@ -11,6 +11,7 @@ import { searchState } from "@/composables/useLogs/searchState";
 import { collectActiveValues } from "../activeFilterValues";
 import { addLogsCellFilter, readLogsActiveFilters } from "./logsValueFilters";
 import { MISSING_VALUE_KEY } from "../valueFilterExpression";
+import { removeFieldCondition } from "@/plugins/logs/filterUtils";
 
 vi.mock("@/stores", async () => ({
   default: (await import("@/test/unit/helpers/store")).default,
@@ -127,9 +128,31 @@ describe("addLogsCellFilter", () => {
   it("ANDs the cell when the field sits in an OR with another field", () => {
     so().data.query = "level = 'info' OR status = 'x'";
     expect(cell("level", "info", "exclude")).toEqual({
-      filter: "level != 'info'",
+      filter: "(level != 'info' OR level is null)",
       mode: "append",
     });
+  });
+
+  it.each([
+    ["level", "info", "(level != 'info' OR level is null)", "info"],
+    ["level", "null", "(level != 'null' OR level is null)", "null"],
+    ["took", 500, "(took != 500 OR took is null)", "500"],
+    ["ok", true, "ok is not true", "true"],
+  ])("excluding %s = %j keeps rows without the field and reads back as one pick", (...row) => {
+    const [field, value, filter, key] = row;
+    expect(cell(field, value, "exclude").filter).toBe(filter);
+    so().data.query = filter;
+    const active = readLogsActiveFilters(so(), parse);
+    expect(active).toEqual({ include: {}, exclude: { [field]: [key] } });
+    expect(removeFieldCondition(`${filter} AND status = 'x'`, field)).toBe("status = 'x'");
+  });
+
+  it("excludes a second value next to the first", () => {
+    so().data.query = "(level != 'info' OR level is null)";
+    const filter = "((level != 'info' OR level is null) AND (level != 'warn' OR level is null))";
+    expect(cell("level", "warn", "exclude")).toEqual({ filter, mode: "replace" });
+    so().data.query = filter;
+    expect(readLogsActiveFilters(so(), parse).exclude).toEqual({ level: ["info", "warn"] });
   });
 
   it("swaps a filter that is only the field's unbracketed OR, but not an OR with another field", () => {

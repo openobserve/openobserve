@@ -102,6 +102,18 @@ async function editPart(field: string, part: string) {
   await flushPromises();
 }
 
+describe("QueryFilterBar IS TRUE chips", () => {
+  it.each([
+    ["ok is not true", "is not"],
+    ["ok IS TRUE", "is"],
+    ["ok != true", "!="],
+  ])("shows the operator that runs for %s", async (filter, operator) => {
+    mountBar({ modelValue: parseSqlFilter(filter) });
+    await flushPromises();
+    expect(wrapper!.find('[data-test="query-filter-bar-chip-ok-operator"]').text()).toBe(operator);
+  });
+});
+
 describe("QueryFilterBar", () => {
   it("opens the field list when the caret is clicked", async () => {
     mountBar();

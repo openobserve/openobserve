@@ -110,8 +110,16 @@ export const buildLogsValueFilter = (
   const included = expressionsFor(collapseBlankRow(include), "include");
   const excluded = expressionsFor(collapseBlankRow(exclude), "exclude");
   if (!included.length && !excluded.length) return "";
-  const nullCondition = include.some(matchesNull) ? `${quote(name)} is null` : undefined;
-  return joinValueConditions(included, excluded, "upper", nullCondition);
+  // `f != 'v'` drops a row without the field, so an exclusion lets null through unless null is itself excluded or not included; `is not true` already does.
+  const keepsNull = include.length
+    ? include.some(matchesNull)
+    : !exclude.some(matchesNull) && logsFieldType(searchObj, name)?.toLowerCase() !== "boolean";
+  return joinValueConditions(
+    included,
+    excluded,
+    "upper",
+    keepsNull ? `${quote(name)} is null` : undefined,
+  );
 };
 
 // The search bar swaps the field's condition by its text, so a query it cannot swap that way takes the cell's condition ANDed on.
