@@ -56,11 +56,12 @@ test.describe("logs testcases", () => {
     const logsUrl = `${logData.logsUrl}?org_identifier=${process.env["ORGNAME"] ?? "default"}`;
 
     await page.goto(logsUrl);
-    await page.waitForLoadState("networkidle", { timeout: 15000 });
 
     // Instantiate PageManager with the current page
     const pm = new PageManager(page);
 
+    // networkidle never settles while any background request hangs; gate on the control clicked next.
+    await pm.logsPage.waitForRefreshButtonReady();
     await pm.logsVisualise.logsApplyQueryButton();
   });
 

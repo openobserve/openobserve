@@ -3,6 +3,7 @@
 // Selectors verified against: ServiceGraph.vue, ServiceGraphNodeSidePanel.vue
 
 import { expect } from '@playwright/test';
+const testLogger = require('../../playwright-tests/utils/test-logger.js');
 
 export class ServiceGraphPage {
   constructor(page) {
@@ -237,6 +238,7 @@ export class ServiceGraphPage {
       `${baseUrl}/api/${orgId}/traces/service_graph/topology/current`,
       {
         params,
+        timeout: 30000,
         headers: {
           Authorization: 'Basic ' + Buffer.from(
             `${process.env['ZO_ROOT_USER_EMAIL']}:${process.env['ZO_ROOT_USER_PASSWORD']}`
@@ -253,19 +255,46 @@ export class ServiceGraphPage {
     return { status: response.status(), data };
   }
 
+  /** Reads topology nodes; a failed or hung request counts as one missed poll (empty list). */
+  async tryGetTopologyNodes() {
+    try {
+      const result = await this.getTopologyViaAPI();
+      if (result.error) {
+        testLogger.warn('Topology request failed, counting as a missed poll', { status: result.status });
+      }
+      const data = result.data?.nodes ? result.data : result.data?.data;
+      return data?.nodes || [];
+    } catch (error) {
+      testLogger.warn('Topology request errored, counting as a missed poll', { error: error.message });
+      return [];
+    }
+  }
+
   /** Polls the topology API until every named node is present. */
   async waitForTopologyNodes(names, { timeout = 480000, interval = 15000 } = {}) {
     await expect
       .poll(
         async () => {
-          const result = await this.getTopologyViaAPI();
-          const data = result.data?.nodes ? result.data : result.data?.data;
-          const present = new Set((data?.nodes || []).map((n) => n.id || n.label));
+          const nodes = await this.tryGetTopologyNodes();
+          const present = new Set(nodes.map((n) => n.id || n.label));
           return names.every((n) => present.has(n));
         },
         { timeout, intervals: [interval], message: `service graph nodes ${names.join(', ')}` }
       )
       .toBe(true);
+  }
+
+  /** Polls until every named node is present and returns the last node list seen, present or not. */
+  async pollTopologyNodes(names, { timeout = 480000, interval = 15000 } = {}) {
+    const deadline = Date.now() + timeout;
+    let nodes = [];
+    while (Date.now() < deadline) {
+      nodes = await this.tryGetTopologyNodes();
+      const present = new Set(nodes.map((n) => n.id || n.label));
+      if (names.every((n) => present.has(n))) return nodes;
+      await new Promise((resolve) => setTimeout(resolve, interval));
+    }
+    return nodes;
   }
 
   async getNodeCount() {

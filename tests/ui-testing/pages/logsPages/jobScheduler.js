@@ -179,17 +179,12 @@ async cancelJobSearch(trace_id) {
 }
 
 async exploreJob(trace_id) {
-    // Explore is enabled only once the job has left pending (0) and was not cancelled (3).
-    let status;
-    await expect.poll(async () => {
-        status = await this._getJobStatus(trace_id);
-        return status;
-    }, {
-        message: `Search job ${trace_id} never left the pending queue`,
+    // Explore is enabled only at status 2, and _getJobRowIndex re-fetches the table after that.
+    await expect.poll(() => this._getJobStatus(trace_id), {
+        message: `Search job ${trace_id} never reached FINISHED`,
         timeout: SEARCH_JOB_START_TIMEOUT_MS,
         intervals: [2000, 5000],
-    }).not.toBe(JOB_STATUS.PENDING);
-    expect([JOB_STATUS.RUNNING, JOB_STATUS.FINISHED], `Search job ${trace_id} ended in status ${status}`).toContain(status);
+    }).toBe(JOB_STATUS.FINISHED);
 
     const rowIndex = await this._getJobRowIndex(trace_id, 15000);
     if (rowIndex === -1) throw new Error(`Job with trace ID ${trace_id} not found in scheduler list`);

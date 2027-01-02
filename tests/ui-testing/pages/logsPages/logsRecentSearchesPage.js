@@ -56,7 +56,14 @@ export class LogsRecentSearchesPage {
   }
 
   async toggleStar(text) {
+    // The Starred chip re-queries the server, so it must not be clicked before the PATCH is saved.
+    const saved = this.page.waitForResponse(
+      (res) => res.request().method() === 'PATCH' && res.url().includes('/query_history/'),
+      { timeout: 30000 }
+    );
     await this.rowWithText(text).locator(this.starToggle).click();
+    const res = await saved;
+    expect(res.ok(), `Star toggle PATCH ${res.url()} failed with HTTP ${res.status()}`).toBe(true);
   }
 
   /** Opens the Clear confirmation and dismisses it with Escape, so the shared history is kept. */

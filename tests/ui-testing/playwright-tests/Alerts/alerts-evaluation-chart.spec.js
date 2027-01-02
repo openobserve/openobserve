@@ -232,6 +232,8 @@ test.describe('Alert detail — Evaluation chart query', {
       { city: 'bangalore', latency: 890, status: 500, zo_sql_key: 'x' },
       { city: 'mumbai', latency: 950, status: 500, zo_sql_key: 'y' },
     ]);
+    // Alert creation answers 404 until the new stream's schema is registered.
+    await pm.apiCleanup.waitForStreamSchema(stream);
     try {
       const alert = aggAlert(uniq('evalchart_collide_alert'), 'bangalore');
       alert.stream_name = stream;

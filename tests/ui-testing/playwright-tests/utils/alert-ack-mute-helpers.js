@@ -7,7 +7,7 @@ const fs = require('fs');
 const { request } = require('@playwright/test');
 const {
   urls, api, uniq, simpleAlert, multiAlert, createAlert, findAlertId, listAlerts, listAlertsInFolder,
-  getAlertGroups, ingest, deleteStream, isFiringOutcome,
+  getAlertGroups, ingest, waitForStreamSchema, deleteStream, isFiringOutcome,
 } = require('./alerts-api-helpers.js');
 
 const MICROS = 1_000_000;
@@ -34,6 +34,7 @@ async function createFiringSingle(page, prefix, created, patch = {}) {
   const name = uniq(prefix);
   createdStreams.push(stream);
   await ingest(page, stream, [{ i: 1 }, { i: 2 }, { i: 3 }]);
+  await waitForStreamSchema(page, stream);
   const r = await createAlert(page, Object.assign(fastSingleAlert(name, stream), patch));
   if (r.status() !== 200) throw new Error(`create ${name}: ${r.status()} ${await r.text()}`);
   const id = await findAlertId(page, name);
@@ -47,6 +48,7 @@ async function createFiringMulti(page, prefix, created, cities = ['bangalore', '
   createdStreams.push(stream);
   const feed = (only = cities) => ingest(page, stream, only.map((city) => ({ city, latency: 900 })));
   await feed();
+  await waitForStreamSchema(page, stream);
   const r = await createAlert(page, fastMultiAlert(name, stream));
   if (r.status() !== 200) throw new Error(`create ${name}: ${r.status()} ${await r.text()}`);
   const id = await findAlertId(page, name);

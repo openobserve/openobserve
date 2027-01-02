@@ -365,6 +365,8 @@ test.describe('Downtimes create and edit', { tag: ['@downtimes', '@enterprise', 
       schedule: dt.futureWindow({ startInSec: 7200 }),
     });
     await pm.downtimesPage.gotoEdit(created.id, folderId);
+    // The form must hold the original row's version before the API save, or there is nothing stale to reject.
+    await pm.downtimesPage.expectTitle(created.name);
 
     const apiName = `${reg.prefix}_stale_api`;
     await dt.updateDowntime(page, created.id, folderId, { name: apiName });

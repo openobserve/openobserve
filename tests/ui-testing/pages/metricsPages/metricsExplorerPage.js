@@ -83,6 +83,7 @@ export class MetricsExplorerPage {
         this.tooltipContent = '[data-test="o-tooltip-content"]';
         this.breakdownTopk = '[data-test="metrics-breakdown-topk"]';
         this.breakdownBack = '[data-test="metrics-breakdown-back"]';
+        this.breakdownStatLoading = '[data-test="metrics-breakdown-stat-loading"]';
         this.labelChipPrefix = 'metrics-explorer-label-chip-';
         // LabelFilterBar's QueryFilterBar: `-input` is the bar, `-suggest-item-<key>` its picker rows.
         this.labelBarPrefix = 'metrics-explorer-label';
@@ -740,6 +741,8 @@ export class MetricsExplorerPage {
 
     /** "Add to filter" (=) on one value of the Breakdown table. */
     async addBreakdownFilter(label, value) {
+        // Rows re-sort by average once the chart's stats land; clicking before that can hit a shifted row.
+        await expect(this.page.locator(this.breakdownStatLoading)).toHaveCount(0, { timeout: 30000 });
         await this.page.locator(`[data-test="metrics-breakdown-add-${label}-${value}"]`).click();
     }
 

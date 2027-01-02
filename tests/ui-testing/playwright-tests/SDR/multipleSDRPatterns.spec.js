@@ -267,8 +267,10 @@ test.describe("Multiple Patterns on One Field", { tag: '@enterprise' }, () => {
 
     // ==================== STEP 8: Ingest log #3 and verify ingestion-time DROP ====================
     testLogger.info('========== STEP 8: Ingest log with value "AB12CDEF1234567890" ==========');
-    const markerLog3 = await ingestSingleLog(page, testStreamName, fieldName, ingestionTimePatterns[0].value); // IFSC code
-    await pm.sdrVerificationPage.verifySingleFieldInLatestLog(pm.logsPage, testStreamName, fieldName, true, false, markerLog3);
+    await pm.sdrVerificationPage.verifySingleFieldOnFreshIngest(
+      () => ingestSingleLog(page, testStreamName, fieldName, ingestionTimePatterns[0].value), // IFSC code
+      testStreamName, fieldName, true, false
+    );
     testLogger.info('STEP 8 PASSED: Field DROPPED at ingestion time');
 
     // ==================== STEP 9: Link ingestion-time REDACT pattern ====================
@@ -284,8 +286,10 @@ test.describe("Multiple Patterns on One Field", { tag: '@enterprise' }, () => {
 
     // ==================== STEP 10: Ingest log #4 and verify ingestion-time REDACT ====================
     testLogger.info('========== STEP 10: Ingest log with value "25/12/2024" ==========');
-    const markerLog4 = await ingestSingleLog(page, testStreamName, fieldName, ingestionTimePatterns[1].value); // Date
-    await pm.sdrVerificationPage.verifySingleFieldInLatestLog(pm.logsPage, testStreamName, fieldName, false, true, markerLog4);
+    await pm.sdrVerificationPage.verifySingleFieldOnFreshIngest(
+      () => ingestSingleLog(page, testStreamName, fieldName, ingestionTimePatterns[1].value), // Date
+      testStreamName, fieldName, false, true
+    );
     testLogger.info('STEP 10 PASSED: Field REDACTED at ingestion time');
 
     testLogger.info('=== ALL 4 PATTERNS ON ONE FIELD TEST COMPLETED SUCCESSFULLY ===');

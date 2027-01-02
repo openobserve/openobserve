@@ -1933,7 +1933,7 @@ export class LogsPage {
         // Verifies histogram is OFF (unchecked). Works in both normal and narrow viewports.
         await this.page.keyboard.press('Escape').catch(() => {});
         const inlineBtn = this.page.locator('[data-test="logs-search-bar-histogram-btn"]');
-        const isInline = await inlineBtn.isVisible({ timeout: 2000 }).catch(() => false);
+        const isInline = await inlineBtn.waitFor({ state: 'visible', timeout: 5000 }).then(() => true).catch(() => false);
         if (isInline) {
             // Normal viewport: the OSwitch inner button carries data-state="unchecked" when OFF.
             // The Reka OSwitch animates the checked→unchecked transition, and under CI load the
@@ -1944,7 +1944,7 @@ export class LogsPage {
             return;
         }
         // Narrow-viewport fallback: check state via the utilities menu item.
-        await this.page.locator(this.utilitiesMenuButton).click();
+        await this.page.locator(this.utilitiesMenuButton).click({ timeout: 10000 });
         const histogramMenuItem = this.page.locator(this.menuHistogramBtn);
         const isMenuVisible = await histogramMenuItem.isVisible({ timeout: 2000 }).catch(() => false);
         if (isMenuVisible) {
@@ -3472,8 +3472,11 @@ export class LogsPage {
         const isSQL = await this.isSqlModeEnabled();
         if (isSQL) {
             // Toggle OFF: clear editor so auto-detection sets sqlMode = false
+            // A finishing search's field extraction sets loadingStream, which drops the clear's commit.
+            await this._waitForSearchAndStreamIdle();
             await this.setQueryEditorContent('');
-            await this.page.waitForTimeout(300);
+            await this.waitForSearchQueryCommitted('');
+            await this._ensureSqlModeOffAfterClear();
             testLogger.info('clickSQLModeToggle: toggled OFF (editor cleared)');
             return;
         }
@@ -3496,8 +3499,35 @@ export class LogsPage {
             : `SELECT * FROM "${stream}"`;
 
         await this.setQueryEditorContent(sql);
-        await this.page.waitForTimeout(300);
+        // The app flips sqlMode only when the debounced edit commits; a run before that parses the SELECT as a filter.
+        await this.waitForSearchQueryCommitted(sql);
+        await this.expectSqlModeActive();
         testLogger.info(`clickSQLModeToggle: toggled ON — set SQL="${sql.substring(0, 80)}"`);
+    }
+
+    async _waitForSearchAndStreamIdle(timeout = 30000) {
+        await expect.poll(() => this._mutateSearchObj((searchObj) => ({
+            loadingStream: !!searchObj.loadingStream,
+            loading: !!searchObj.loading,
+        })), { timeout }).toEqual({ loadingStream: false, loading: false });
+    }
+
+    async _ensureSqlModeOffAfterClear(timeout = 20000) {
+        await expect(async () => {
+            if (await this._isSqlModeEnabledViaVue() === false) return;
+            // SearchBar turns SQL mode off for an empty query only on a user edit; a re-fired setValue() commit is not one.
+            testLogger.warn('clickSQLModeToggle: empty query committed but SQL mode still on; re-clearing as a user edit');
+            await this._waitForSearchAndStreamIdle();
+            await this.page.evaluate((selector) => {
+                const host = document.querySelector(selector);
+                const ed = (window.monaco?.editor?.getEditors?.() ?? []).find(e => host?.contains(e.getDomNode?.()));
+                if (!ed) throw new Error('Monaco editor not found for selector');
+                const model = ed.getModel();
+                ed.executeEdits('clickSQLModeToggle', [{ range: model.getFullModelRange(), text: ' ', forceMoveMarkers: true }]);
+                ed.executeEdits('clickSQLModeToggle', [{ range: model.getFullModelRange(), text: '', forceMoveMarkers: true }]);
+            }, this.queryEditor);
+            await expect.poll(() => this._isSqlModeEnabledViaVue(), { timeout: 3000 }).toBe(false);
+        }).toPass({ timeout, intervals: [500, 1000] });
     }
 
     async clickShowQueryToggle() {
@@ -4683,14 +4713,11 @@ export class LogsPage {
 
     async fillIndexFieldSearchInput(text) {
         const inputLocator = this.page.locator(this.logSearchIndexListFieldSearchInput);
-        if (!text) {
-            await inputLocator.fill('');
-        } else {
+        // The input can still hold text from an earlier call, and typing appends to it.
+        await inputLocator.fill('');
+        if (text) {
             // pressSequentially fires per-character input events that reliably
             // trigger the input's debounced update:model-value chain.
-            // force:true bypasses Monaco editor's <span class="highlight">code</span>
-            // overlay that can intercept pointer events on the splitter panel.
-            await inputLocator.click({ clickCount: 3, force: true });
             await inputLocator.pressSequentially(text, { delay: 30 });
         }
         // Wait deterministically for the input value to reflect the typed text —
@@ -9250,14 +9277,15 @@ export class LogsPage {
     async toggleHistogram() {
         await this.page.keyboard.press('Escape').catch(() => {});
         const inlineBtn = this.page.locator('[data-test="logs-search-bar-histogram-btn"]');
-        const isInline = await inlineBtn.isVisible({ timeout: 2000 }).catch(() => false);
+        // isVisible() ignores its timeout, so a toolbar re-render would wrongly pick the menu path.
+        const isInline = await inlineBtn.waitFor({ state: 'visible', timeout: 5000 }).then(() => true).catch(() => false);
         if (isInline) {
             await inlineBtn.click();
             testLogger.info('Histogram toggled (inline button)');
             return;
         }
         // Narrow-viewport fallback: open the utilities menu and click the menu item.
-        await this.page.locator(this.utilitiesMenuButton).click();
+        await this.page.locator(this.utilitiesMenuButton).click({ timeout: 10000 });
         const menuItem = this.page.locator('[data-test="logs-search-bar-menu-histogram-btn"]');
         await menuItem.waitFor({ state: 'visible', timeout: 5000 });
         await menuItem.click();
@@ -12669,7 +12697,9 @@ export class LogsPage {
      */
     async clickPageNumber(pageNum) {
         const pageBtn = this.page.locator(this.resultPaginationPageBtn(pageNum));
-        await pageBtn.click({ force: true });
+        // Page buttons are disabled while a search or the histogram is still settling; a click then is dropped.
+        await expect(pageBtn).toBeEnabled();
+        await pageBtn.click();
         await this.waitForResultsLoaded();
     }
 

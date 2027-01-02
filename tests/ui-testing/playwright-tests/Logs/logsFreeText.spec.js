@@ -227,7 +227,7 @@ test.describe('Logs bare-word search (item 1)', () => {
     await expect(page.locator('[data-test="logs-search-result-logs-table"] tbody tr[data-test^="o2-table-row-"]')).toHaveCount(8, { timeout: 30000 });
 
     const guarded = await open(page, FTS, 'enabled limit 5');
-    await page.locator(runBtn).click();
+    await clickRun(page);
     await expect(page.getByText('LIMIT is not supported without SQL mode.').first()).toBeVisible();
     expect(guarded.all()).toHaveLength(0);
     expect(await editorText(page)).toBe('enabled limit 5');
@@ -237,7 +237,7 @@ test.describe('Logs bare-word search (item 1)', () => {
     tag: ['@freeText', '@logs'],
   }, async ({ page }) => {
     const searches = await open(page, NOFTS, 'timeout');
-    await page.locator(runBtn).click();
+    await clickRun(page);
 
     await expect(page.locator(panel)).toContainText(`Full-text search fields are not configured for ${NOFTS}`, { timeout: 30000 });
     expect(searches.hits()).toHaveLength(0);
@@ -256,7 +256,7 @@ test.describe('Logs bare-word search (item 1)', () => {
     tag: ['@freeText', '@logs'],
   }, async ({ page }) => {
     const searches = await open(page, NOTEXT, 'timeout');
-    await page.locator(runBtn).click();
+    await clickRun(page);
     await expect(page.locator(panel)).toContainText('This stream has no text fields to search.', {
       timeout: 30000,
     });

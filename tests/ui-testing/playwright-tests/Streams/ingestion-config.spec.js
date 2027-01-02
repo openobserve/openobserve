@@ -299,10 +299,13 @@ test.describe("Ingestion Configuration Tests", () => {
             testLogger.info(`  ✓ All ${working.length} link(s) working`);
           }
         } catch (error) {
+          if (error.sessionLost) throw error;
           testLogger.info(`  ⚠ Error checking ${integration.label}: ${error.message}`);
           integrationErrors.push(`${integration.label} (${integration.path}): ${error.message}`);
         }
       }
+
+      const confirmedBrokenLinks = await pm.ingestionConfigPage.recheckTransientlyBrokenLinks(allBrokenLinks);
 
       // Summary Report
       testLogger.info('\n' + '='.repeat(80));
@@ -319,11 +322,11 @@ test.describe("Ingestion Configuration Tests", () => {
         testLogger.warn(`Total links rate-limited (429, not verified): ${totalLinksRateLimited}`);
       }
 
-      if (allBrokenLinks.length > 0) {
-        testLogger.info(`\n❌ BROKEN LINKS FOUND IN ${allBrokenLinks.length} INTEGRATIONS:`);
+      if (confirmedBrokenLinks.length > 0) {
+        testLogger.info(`\n❌ BROKEN LINKS FOUND IN ${confirmedBrokenLinks.length} INTEGRATIONS:`);
         testLogger.info('='.repeat(80));
 
-        for (const item of allBrokenLinks) {
+        for (const item of confirmedBrokenLinks) {
           testLogger.info(`\n${item.integration} (${item.category})`);
           testLogger.info(`  Path: ${item.path}`);
           for (const link of item.brokenLinks) {
@@ -338,7 +341,7 @@ test.describe("Ingestion Configuration Tests", () => {
       }
 
       // Fail test if any broken links found
-      expect(allBrokenLinks.length).toBe(0);
+      expect(confirmedBrokenLinks.length).toBe(0);
       // An integration that errored was never checked, so it must not count as passing
       expect(integrationErrors, integrationErrors.join('\n')).toEqual([]);
       // Every link being rate-limited or skipped would otherwise pass without verifying anything

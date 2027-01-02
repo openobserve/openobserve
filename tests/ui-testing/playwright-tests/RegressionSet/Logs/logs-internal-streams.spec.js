@@ -69,10 +69,14 @@ test.describe("Logs stream picker internal streams", () => {
     await pm.logsPage.expectSelectedStreamLabel(USER_STREAM);
     await pm.logsPage.openStreamPicker();
 
-    const { headerIndex, header, above, below } = await pm.logsPage.getStreamPickerSplit();
-
-    expect(headerIndex, 'the picker must render an Internal streams header').toBeGreaterThan(0);
-    expect(header.text).toBe(`Internal streams · ${below.length} Hide`);
+    let split;
+    // Other shards add and delete streams in the shared org while the rows are scrolled through, so a torn read is re-read.
+    await expect(async () => {
+      split = await pm.logsPage.getStreamPickerSplit();
+      expect(split.headerIndex, 'the picker must render an Internal streams header').toBeGreaterThan(0);
+      expect(split.header.text).toBe(`Internal streams · ${split.below.length} Hide`);
+    }).toPass({ timeout: 20000, intervals: [1000, 2000] });
+    const { above, below } = split;
     await pm.logsPage.revealStreamPickerHeader();
     await expect(pm.logsPage.getStreamPickerHeaderAction()).toHaveAttribute('aria-label', HIDE_LABEL);
     expect(above).toContain(USER_STREAM);

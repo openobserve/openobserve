@@ -59,7 +59,8 @@ test.describe("Logs picker after Jump to latest data (#17739)", () => {
 
       await picker.click();
       await page.locator('[data-test="date-time-relative-tab"]').click();
-      await page.keyboard.press("Escape");
+      await pm.dateTimePickerPage.expectRelativePanelActive();
+      await pm.dateTimePickerPage.closePickerWithEscape();
 
       await expect(picker).not.toContainText("Past");
       expect(page.url()).toContain("from=");

@@ -62,22 +62,21 @@ class UnflattenedPage {
      * then clicks the schema button.
      */
     async openStreamDetail(streamName) {
-        // Wait for stream list to populate after search
-        await this.page.waitForTimeout(2000);
-
         // Resolve the row containing the named stream via the per-name cell data-test,
         // then walk up the DOM to the OTable row (data-test^="o2-table-row-").
         const nameCell = this.page.locator(`[data-test="log-stream-name-cell-${streamName}"]`).first();
         const row = nameCell.locator(`xpath=ancestor::*[starts-with(@data-test,'o2-table-row-')]`).first();
-
-        // The schema button is hidden until the row is hovered.
-        // Hover first to make it visible, then click with force as a fallback.
-        await row.hover();
         const detailBtn = row.locator('[data-test="log-stream-schema-btn"]').first();
-        await detailBtn.click({ force: true, timeout: 15000 });
+        const settingsTab = this.page.locator('[data-test="schema-settings-tab"]').first();
+        await nameCell.waitFor({ state: 'visible', timeout: 15000 });
 
-        // Wait for the dialog to render — the Schema settings tab signals the dialog is ready
-        await this.page.locator('[data-test="schema-settings-tab"]').first().waitFor({ state: 'visible', timeout: 15000 });
+        // The list re-renders after the search filter applies, so a click can land on a detached row; retry as one unit.
+        await expect(async () => {
+            if (await settingsTab.isVisible()) return;
+            await row.hover({ timeout: 5000 });
+            await detailBtn.click({ timeout: 5000 });
+            await settingsTab.waitFor({ state: 'visible', timeout: 5000 });
+        }).toPass({ timeout: 30000 });
     }
 
     async isStoreOriginalDataEnabled() {

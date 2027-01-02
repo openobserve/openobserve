@@ -88,11 +88,15 @@ export default class DashboardImport {
     await fileTab.waitFor({ state: "visible", timeout });
 
     for (let attempt = 1; attempt <= 3; attempt++) {
+      // A route change back to the list detaches the tab; throw so clickImportDashboard's toPass re-opens the import.
+      if (!this.page.url().includes("/dashboards/import")) {
+        throw new Error(`ensureFileTabActive: page left /dashboards/import (now ${this.page.url()})`);
+      }
       const active = await fileTab
-        .getAttribute("data-state")
+        .getAttribute("data-state", { timeout: 2000 })
         .then((v) => v === "active")
         .catch(() => false);
-      if (!active) await fileTab.click({ timeout: 10000 }).catch(() => {});
+      if (!active) await fileTab.click({ timeout: 3000 }).catch(() => {});
 
       const attached = await this.inputFile
         .waitFor({ state: "attached", timeout: 5000 })
